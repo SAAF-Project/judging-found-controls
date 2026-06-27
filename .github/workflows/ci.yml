@@ -19,8 +19,17 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
-      - run: python -c "import anthropic, pdfplumber; print('imports OK')"
+      - uses: actions/cache@v4
+        id: cache-venv
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-3.11-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+      - name: Install dependencies
+        if: steps.cache-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+      - run: .venv/bin/python -c "import anthropic, pdfplumber; print('imports OK')"
 
   run-agent:
     needs: install
@@ -30,12 +39,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-3.11-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
       - name: Generate sample policy PDF
-        run: python tests/create_sample_pdf.py
+        run: .venv/bin/python tests/create_sample_pdf.py
       - name: Run agent with mocked API
-        run: python tests/run_agent_mocked.py
+        run: .venv/bin/python tests/run_agent_mocked.py
       - uses: actions/upload-artifact@v4
         with:
           name: judge-verdicts
@@ -63,12 +74,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-3.11-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
       - name: Generate sample policy PDF
-        run: python tests/create_sample_pdf.py
+        run: .venv/bin/python tests/create_sample_pdf.py
       - name: Test error handling
-        run: python tests/test_error_handling.py
+        run: .venv/bin/python tests/test_error_handling.py
 
   report:
     needs: [install, run-agent, validate-output, test-error-handling]
