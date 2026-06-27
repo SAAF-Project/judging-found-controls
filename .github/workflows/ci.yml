@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  pull-requests: write
+
 jobs:
   install:
     runs-on: ubuntu-latest
@@ -65,3 +68,67 @@ jobs:
         run: python tests/create_sample_pdf.py
       - name: Test error handling
         run: python tests/test_error_handling.py
+
+  report:
+    needs: [install, run-agent, validate-output, test-error-handling]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build and post test report
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const results = {
+              install:               '${{ needs.install.result }}',
+              'run-agent':           '${{ needs.run-agent.result }}',
+              'validate-output':     '${{ needs.validate-output.result }}',
+              'test-error-handling': '${{ needs.test-error-handling.result }}',
+            };
+
+            const icon  = r => r === 'success' ? '✅' : r === 'failure' ? '❌' : '⏭️';
+            const label = r => r === 'success' ? 'Passed'
+                             : r === 'failure' ? 'Failed'
+                             : r.charAt(0).toUpperCase() + r.slice(1);
+
+            const items = [
+              ['`pip install -r requirements.txt` completes without errors',               results['install']],
+              ['`python agent.py --controls … --policy …` produces `judge_verdicts.json`', results['run-agent']],
+              ['Verdicts contain `control_id`, `found`, `page_no`, `paragraph`',           results['validate-output']],
+              ['Malformed model response → `found: "error"`, no crash',                    results['test-error-handling']],
+            ];
+
+            const table = [
+              '| # | Test Plan Item | Status |',
+              '|---|---|---|',
+              ...items.map(([item, r], i) => `| ${i + 1} | ${item} | ${icon(r)} ${label(r)} |`),
+            ].join('\n');
+
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `## CI Test Plan Results\n\n${table}\n\n_Run: [${context.runId}](${runUrl})_`;
+
+            await core.summary.addRaw(body).write();
+
+            if (context.eventName !== 'pull_request') return;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo:  context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body.startsWith('## CI Test Plan Results'));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner:      context.repo.owner,
+                repo:       context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner:        context.repo.owner,
+                repo:         context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
