@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -c "import anthropic, pdfplumber; print('imports OK')"
+
+  run-agent:
+    needs: install
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Generate sample policy PDF
+        run: python tests/create_sample_pdf.py
+      - name: Run agent with mocked API
+        run: python tests/run_agent_mocked.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: judge-verdicts
+          path: judge_verdicts.json
+
+  validate-output:
+    needs: run-agent
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: judge-verdicts
+      - name: Validate verdict structure
+        run: python tests/validate_output.py
+
+  test-error-handling:
+    needs: validate-output
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Generate sample policy PDF
+        run: python tests/create_sample_pdf.py
+      - name: Test error handling
+        run: python tests/test_error_handling.py
