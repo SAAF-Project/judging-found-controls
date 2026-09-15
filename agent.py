@@ -4,11 +4,22 @@ Judging Found Controls — judge-as-LLM agent for policy control validation.
 Validates that each control in an extractor output JSON is grounded in the source
 policy PDF. Writes judge_verdicts.json to the working directory.
 
+Model-agnostic: works with Anthropic, OpenAI (or any OpenAI-compatible endpoint),
+or Ollama. Select the provider with --provider / $AGENT_PROVIDER (default: anthropic).
+See llm_providers.py for the full list of supported environment variables.
+
 Usage:
     python agent.py --controls controls.json --policy policy.pdf
+    python agent.py --controls controls.json --policy policy.pdf --provider openai --model gpt-4o-mini
+    python agent.py --controls controls.json --policy policy.pdf --provider ollama --model llama3.1
 
-Environment variables required:
-    ANTHROPIC_API_KEY
+Environment variables:
+    AGENT_PROVIDER      "anthropic" (default), "openai", or "ollama"
+    AGENT_MODEL         Model name/ID (provider-specific default if omitted)
+    ANTHROPIC_API_KEY   Required when provider is "anthropic"
+    OPENAI_API_KEY      Required when provider is "openai"
+    OPENAI_BASE_URL     Optional, for OpenAI-compatible endpoints
+    OLLAMA_BASE_URL     Optional (default: http://localhost:11434/v1)
 """
 
 import argparse
@@ -18,10 +29,10 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-import anthropic
 import pdfplumber
 
-MODEL = "claude-sonnet-4-6"
+import llm_providers
+
 MAX_TOKENS = 512
 
 SYSTEM_PROMPT = """You are a rigorous audit evidence examiner. Your sole task is to determine whether a
@@ -114,7 +125,7 @@ def build_paged_policy_text(pdf_path: str) -> str:
 
 
 def judge_control(
-    client: anthropic.Anthropic,
+    client: llm_providers.LLMClient,
     policy_text: str,
     control: dict,
 ) -> dict:
@@ -122,13 +133,7 @@ def judge_control(
         f"POLICY TEXT:\n{policy_text}\n\n"
         f"CONTROL JSON:\n{json.dumps(control, indent=2, ensure_ascii=False)}"
     )
-    message = client.messages.create(
-        model=MODEL,
-        max_tokens=MAX_TOKENS,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_prompt}],
-    )
-    raw = message.content[0].text.strip()
+    raw = client.complete(SYSTEM_PROMPT, user_prompt, MAX_TOKENS)
     verdict = json.loads(raw)
     missing = {"found", "page_no", "paragraph"} - verdict.keys()
     if missing:
@@ -143,13 +148,40 @@ def main() -> None:
     parser.add_argument("--controls", required=True, help="Path to controls JSON file")
     parser.add_argument("--policy", required=True, help="Path to source policy PDF")
     parser.add_argument("--output", default="judge_verdicts.json", help="Output file path")
+    parser.add_argument(
+        "--provider",
+        choices=llm_providers.SUPPORTED_PROVIDERS,
+        default=None,
+        help="LLM provider to use (default: anthropic, or $AGENT_PROVIDER)",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Model name/ID to use (default varies by provider, or $AGENT_MODEL)",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help="API key (default: provider-specific env var, e.g. ANTHROPIC_API_KEY)",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="Override the API base URL (for OpenAI-compatible or Ollama endpoints)",
+    )
     args = parser.parse_args()
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        sys.exit("Error: ANTHROPIC_API_KEY is not set.")
+    provider = (args.provider or os.environ.get("AGENT_PROVIDER") or "anthropic").lower()
+    try:
+        client = llm_providers.build_client(
+            provider=provider,
+            model=args.model,
+            api_key=args.api_key,
+            base_url=args.base_url,
+        )
+    except llm_providers.ProviderConfigError as exc:
+        sys.exit(f"Error: {exc}")
 
-    client = anthropic.Anthropic(api_key=api_key)
     controls = load_controls(args.controls)
     policy_text = build_paged_policy_text(args.policy)
 

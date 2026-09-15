@@ -29,7 +29,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
-      - run: .venv/bin/python -c "import anthropic, pdfplumber; print('imports OK')"
+      - run: .venv/bin/python -c "import anthropic, openai, pdfplumber; print('imports OK')"
 
   run-agent:
     needs: install
@@ -66,6 +66,23 @@ jobs:
       - name: Validate verdict structure
         run: python tests/validate_output.py
 
+  run-agent-openai-provider:
+    needs: install
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-3.11-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+      - name: Generate sample policy PDF
+        run: .venv/bin/python tests/create_sample_pdf.py
+      - name: Run agent with mocked OpenAI-compatible provider
+        run: .venv/bin/python tests/run_agent_mocked_openai.py
+
   test-error-handling:
     needs: validate-output
     runs-on: ubuntu-latest
@@ -84,7 +101,7 @@ jobs:
         run: .venv/bin/python tests/test_error_handling.py
 
   report:
-    needs: [install, run-agent, validate-output, test-error-handling]
+    needs: [install, run-agent, validate-output, test-error-handling, run-agent-openai-provider]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -97,6 +114,7 @@ jobs:
               'run-agent':           '${{ needs.run-agent.result }}',
               'validate-output':     '${{ needs.validate-output.result }}',
               'test-error-handling': '${{ needs.test-error-handling.result }}',
+              'run-agent-openai-provider': '${{ needs.run-agent-openai-provider.result }}',
             };
 
             const icon  = r => r === 'success' ? '✅' : r === 'failure' ? '❌' : '⏭️';
@@ -109,6 +127,7 @@ jobs:
               ['`python agent.py --controls … --policy …` produces `judge_verdicts.json`', results['run-agent']],
               ['Verdicts contain `control_id`, `found`, `page_no`, `paragraph`',           results['validate-output']],
               ['Malformed model response → `found: "error"`, no crash',                    results['test-error-handling']],
+              ['`--provider openai` produces `judge_verdicts.json` (model-agnostic path)',  results['run-agent-openai-provider']],
             ];
 
             const table = [
