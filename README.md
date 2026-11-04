@@ -30,6 +30,33 @@ Steps:
 
 See `samples/sample_verdicts.json` for an example output.
 
+## Prerequisites
+
+- Python: TODO(owner): state the supported Python version. CI runs on Python 3.11 (`.github/workflows/ci.yml`).
+- An Anthropic API key in the environment variable `ANTHROPIC_API_KEY`. Never hard-code it.
+
+## Model & data residency
+
+- Model: Anthropic Claude through the Anthropic API, `claude-sonnet-4-6`, set as `MODEL` in `agent.py`. Open PR #3 proposes making the provider configurable; update this section if it is merged.
+- Data sent to the model: the full extracted text of the policy PDF and the control JSON, once per control.
+- TODO(owner): state where this data is processed and retained (Anthropic API region and data-retention terms), and whether an EU-hosted or local model option is supported.
+
+## Guardrails
+
+- `agent.py` runs no shell commands and contains none of the commands prohibited by SAAF `regulatory/guardrails/allowed-commands.md` (`rm`, `sudo`, `curl`, `wget`, `ssh`, `scp`, `chmod`, `chown`, `cron`, runtime `pip install`). Dependencies are installed once from `requirements.txt`.
+
+## Limitations & human review
+
+- Verdicts are a triage aid, not an audit conclusion. An auditor must review the output before relying on it, including a sample of `found: yes` verdicts, not only the `found: no` items.
+- There is no partial verdict: a partly supported control is returned as `found: no` with the closest passage quoted.
+- Text extraction uses `pdfplumber`; scanned (image-only) PDFs yield no text. TODO(owner): confirm and list any other known limitations.
+- See [`AUDIT-CRITERIA.md`](AUDIT-CRITERIA.md) for the criteria this agent is judged against.
+
+## License & contact
+
+- License: TODO(owner): licence to be decided by Stichting SAAF.
+- Maintainer / contact: TODO(owner): name the maintainer and a contact channel.
+
 ## Related plan
 
 [Plan: Judging Found Controls](https://github.com/SAAF-Project/SAAF-Project/blob/main/plans/hackathon-4/rohan-sobha-judging-found-controls.md)
