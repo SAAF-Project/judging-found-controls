@@ -1,0 +1,67 @@
+annotated-types==0.8.0
+    # via pydantic
+anthropic==1.15.0
+    # via -r requirements.txt
+anyio==4.16.0
+    # via
+    #   anthropic
+    #   httpx2
+cffi==2.1.1
+    # via cryptography
+charset-normalizer==3.5.2
+    # via pdfminer-six
+cryptography==50.0.2
+    # via pdfminer-six
+docstring-parser==0.18.0
+    # via anthropic
+fonttools==4.68.0
+    # via fpdf2
+fpdf2==2.9.0
+    # via -r requirements-dev.txt
+h11==0.16.0
+    # via httpcore2
+httpcore2==2.16.2
+    # via httpx2
+httpx2==2.16.2
+    # via anthropic
+idna==3.20
+    # via
+    #   anyio
+    #   httpx2
+jiter==0.19.0
+    # via anthropic
+opentelemetry-api==1.45.2
+    # via anthropic
+pdfminer-six==20260107
+    # via pdfplumber
+pdfplumber==0.11.11
+    # via -r requirements.txt
+pillow==13.0.0
+    # via
+    #   fpdf2
+    #   pdfplumber
+pycparser==3.12
+    # via cffi
+pydantic==2.14.4
+    # via anthropic
+pydantic-core==2.50.5
+    # via pydantic
+pypdfium2==5.15.2
+    # via pdfplumber
+sniffio==1.3.1
+    # via anthropic
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
+typing-extensions==4.16.0
+    # via
+    #   anthropic
+    #   anyio
+    #   httpx2
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via pydantic

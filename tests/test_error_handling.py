@@ -20,6 +20,7 @@ content_block.text = "NOT VALID JSON {{{{"
 
 mock_message = MagicMock()
 mock_message.content = [content_block]
+mock_message.stop_reason = "end_turn"
 
 mock_client = MagicMock()
 mock_client.messages.create.return_value = mock_message
@@ -35,7 +36,7 @@ with patch("anthropic.Anthropic", return_value=mock_client):
         "--policy", str(Path(__file__).parent / "sample_policy.pdf"),
         "--output", str(output_path),
     ]
-    agent.main()
+    assert agent.main() == 2
 
 verdicts = json.loads(output_path.read_text())
 error_verdicts = [v for v in verdicts if v["found"] == "error"]

@@ -1,2 +1,3 @@
-anthropic>=0.40.0
-pdfplumber>=0.11.0
+# Direct runtime versions; CI constrains the resolved dependency tree as well.
+anthropic==1.15.0
+pdfplumber==0.11.11

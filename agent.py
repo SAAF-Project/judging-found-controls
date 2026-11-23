@@ -13,6 +13,7 @@ Environment variables required:
 
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Optional
 
 import anthropic
 import pdfplumber
+from pdfminer.pdfexceptions import PDFException
 
 MODEL = "claude-sonnet-4-6"
 MAX_TOKENS = 512
@@ -96,20 +98,51 @@ Rules for the `paragraph` field:
 
 def load_controls(path: str) -> list:
     with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if isinstance(data, list):
-        return data
+        data = json.load(f, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
     if isinstance(data, dict) and "controls" in data:
-        return data["controls"]
-    raise ValueError(f"Unrecognised controls JSON structure in {path}")
+        data = data['controls']
+    if not isinstance(data, list) or not data:
+        raise ValueError('Controls must be a non-empty array')
+    ids = set()
+    for control in data:
+        if not isinstance(control, dict) or not isinstance(control.get('id'), str) or not control['id'].strip():
+            raise ValueError('Each control needs a non-empty string id')
+        if control['id'] in ids:
+            raise ValueError('Control ids must be unique')
+        ids.add(control['id'])
+    return data
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate JSON property')
+        result[key] = value
+    return result
+
+
+def _bad_constant(value):
+    raise ValueError('Non-finite JSON value')
+
+
+def _finite_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError('Non-finite JSON value')
+    return result
 
 
 def build_paged_policy_text(pdf_path: str) -> str:
     pages = []
+    readable = False
     with pdfplumber.open(pdf_path) as pdf:
         for i, page in enumerate(pdf.pages, start=1):
             text: Optional[str] = page.extract_text()
+            readable = readable or bool(text and text.strip())
             pages.append(f"--- PAGE {i} ---\n{text or ''}")
+    if not readable:
+        raise ValueError('PDF has no extractable text; OCR is not implemented')
     return "\n\n".join(pages)
 
 
@@ -128,46 +161,75 @@ def judge_control(
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_prompt}],
     )
+    if getattr(message, 'stop_reason', None) != 'end_turn':
+        raise ValueError('Model response incomplete or completion unknown')
+    if not message.content or not isinstance(getattr(message.content[0], 'text', None), str):
+        raise ValueError('Model returned no text verdict')
     raw = message.content[0].text.strip()
-    verdict = json.loads(raw)
-    missing = {"found", "page_no", "paragraph"} - verdict.keys()
-    if missing:
-        raise ValueError(f"Verdict missing keys: {missing}")
+    try:
+        verdict = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
+    except ValueError:
+        raise ValueError('Model returned invalid or ambiguous JSON') from None
+    if not isinstance(verdict, dict) or set(verdict) != {'found', 'page_no', 'paragraph'}:
+        raise ValueError('Verdict must contain exactly found, page_no and paragraph')
+    if verdict['found'] not in ('yes', 'no'):
+        raise ValueError('Invalid found value')
+    if type(verdict['page_no']) is not int or verdict['page_no'] < 0:
+        raise ValueError('Page number must be a non-negative integer')
+    quote = verdict['paragraph']
+    if not isinstance(quote, str):
+        raise ValueError('Paragraph must be text')
+    if verdict['found'] == 'yes' and (not quote.strip() or verdict['page_no'] == 0):
+        raise ValueError('A positive verdict requires a quote and positive page number')
+    if quote and quote not in policy_text:
+        raise ValueError('Quoted paragraph does not occur verbatim in the extracted policy')
     return verdict
 
 
-def main() -> None:
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Validate extracted controls against the source policy PDF."
     )
     parser.add_argument("--controls", required=True, help="Path to controls JSON file")
     parser.add_argument("--policy", required=True, help="Path to source policy PDF")
     parser.add_argument("--output", default="judge_verdicts.json", help="Output file path")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
-        sys.exit("Error: ANTHROPIC_API_KEY is not set.")
+        print('Error: ANTHROPIC_API_KEY is not set.', file=sys.stderr)
+        return 2
 
-    client = anthropic.Anthropic(api_key=api_key)
-    controls = load_controls(args.controls)
-    policy_text = build_paged_policy_text(args.policy)
+    try:
+        controls = load_controls(args.controls)
+        policy_text = build_paged_policy_text(args.policy)
+    except (ValueError, OSError, PDFException):
+        print('Input could not be assessed; no output written.', file=sys.stderr)
+        return 2
+    client = anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=60.0)
 
     results = []
+    provider_failed = False
     for control in controls:
         control_id = control.get("id", "UNKNOWN")
-        print(f"  Judging {control_id} ...", end=" ", flush=True)
+        print('  Judging control ...', end=' ', flush=True)
         try:
+            if provider_failed:
+                raise ValueError('Not assessed after provider failure')
             verdict = judge_control(client, policy_text, control)
             result = {"control_id": control_id, **verdict}
             print(f"found={verdict['found']}")
-        except (ValueError, KeyError, json.JSONDecodeError) as exc:
-            print(f"ERROR — {exc}")
+        except (ValueError, KeyError, anthropic.AnthropicError) as exc:
+            if isinstance(exc, anthropic.AnthropicError):
+                provider_failed = True
+            # Keep provider errors/raw policy text out of output and CI logs.
+            reason = 'Provider failure; outcome not assessed' if provider_failed else 'Invalid model verdict; outcome not assessed'
+            print('NOT ASSESSED')
             result = {
                 "control_id": control_id,
                 "found": "error",
                 "page_no": 0,
-                "paragraph": str(exc),
+                "paragraph": reason,
             }
         results.append(result)
 
@@ -179,7 +241,8 @@ def main() -> None:
     errors = sum(1 for r in results if r["found"] == "error")
     print(f"\nDone. {len(results)} controls judged: {found} found, {missing} not found, {errors} errors.")
     print(f"Results written to {args.output}")
+    return 2 if errors else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

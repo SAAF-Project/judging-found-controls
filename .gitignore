@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Generated synthetic test output; never real policies or verdicts
+/tests/sample_policy.pdf
+/judge_verdicts*.json

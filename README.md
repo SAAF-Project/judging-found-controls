@@ -12,7 +12,7 @@ python agent.py --controls samples/sample_controls.json --policy your_policy.pdf
 
 ## What it does
 
-For each control extracted by the upstream policy-to-controls extractor, the agent re-reads the source policy text and returns a verdict (`found: yes/no`), the page number, and the verbatim paragraph that supports (or fails to support) the control. Auditors can then spot-check only the `found: no` items instead of re-reading the entire document.
+For each control extracted by the upstream policy-to-controls extractor, the agent re-reads the source policy text and returns a verdict (`found: yes/no`), the page number, and the verbatim paragraph that supports (or fails to support) the control. Auditors must review the source evidence for both positive and negative draft results.
 
 Steps:
 1. Loads the extractor output JSON (array of control objects) and the source policy PDF
@@ -64,3 +64,46 @@ See `samples/sample_verdicts.json` for an example output.
 ## Part of SAAF Project
 
 [saaf-portal.vercel.app](https://saaf-portal.vercel.app)
+
+## Current evidence and limits
+
+The manifest is descriptive and explicitly `confirmed: false`; an accepted owner
+and licence are still unresolved. [AUDIT-CRITERIA.md](AUDIT-CRITERIA.md) replaces
+placeholder criteria with executable checks and separate unassessed model-quality
+requirements. A positive result is a draft: auditors must review **yes and no**
+results. The code checks quote occurrence in extracted text, not the cited page,
+normative interpretation, document authenticity or operating effectiveness.
+
+Python 3.11/3.12 CI uses fresh installs, direct runtime pins and the full resolved
+`constraints-ci.txt`. It has read-only permissions, fixed Actions and no persisted
+checkout credential. No API secret or provider call is required for tests. The
+old failing job depended on a cached `.venv` being present; each new job installs
+its own environment. No automatic PR-comment write is performed.
+
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints-ci.txt
+python -m pip check
+python -m unittest discover -s tests -p test_contract.py -v
+python tests/create_sample_pdf.py
+python tests/run_agent_mocked.py
+python tests/validate_output.py
+python tests/test_error_handling.py
+```
+
+This runs eleven unittest methods with negative cases, then the existing actual-PDF
+and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
+data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
+2 for an incomplete assessment. Invalid input leaves old output untouched; check
+the exit code and do not mistake old files for new evidence. Provider failure
+marks remaining controls unassessed without further requests. SDK retries are
+disabled and timeout is 60 seconds. There is no automatic provider fallback.
+
+Live use sends the full extracted policy and each control to Anthropic; approve
+processing scope and spend separately. Prompt instructions are not anonymization
+or a sandbox. The model's completion must be explicit, and its output cannot
+replace a caller control ID. Errors do not echo raw provider/model text.
+
+Output is a mutable local JSON file, not an audit log or signed human approval.
+Source/version binding, authentication, retention/deletion, budget/input bounds
+and live quality/injection testing remain open. Provider-extension PR #3 stays a
+separate proposal; no personal fork or provider configuration was changed here.
