@@ -12,10 +12,10 @@ python agent.py --controls samples/sample_controls.json --policy your_policy.pdf
 
 ## What it does
 
-For each control extracted by the upstream policy-to-controls extractor, the agent re-reads the source policy text and returns a verdict (`found: yes/no`), the page number, and the verbatim paragraph that supports (or fails to support) the control. Auditors must review the source evidence for both positive and negative draft results.
+For each caller-supplied control, the agent re-reads the source policy text and returns a verdict (`found: yes/no`), the page number, and the verbatim paragraph that supports (or fails to support) the control. Auditors must review the source evidence for both positive and negative draft results.
 
 Steps:
-1. Loads the extractor output JSON (array of control objects) and the source policy PDF
+1. Loads caller JSON using this agent's control contract (array of objects with unique `id` values) and the source policy PDF
 2. Pages through the PDF using `pdfplumber`, inserting `--- PAGE <n> ---` markers
 3. For each control, calls Claude with the full paged policy text and the control JSON
 4. Parses the returned JSON verdict and assembles a result object
@@ -24,7 +24,7 @@ Steps:
 ## Input / output
 
 - **Input:**
-  - `--controls`: JSON file (array of control objects from the upstream extractor) — see `samples/sample_controls.json`
+  - `--controls`: JSON file (array of control objects using this agent's `id` contract) — see `samples/sample_controls.json`
   - `--policy`: source policy PDF
 - **Output:** `judge_verdicts.json` — array with `control_id`, `found` (`yes`/`no`/`error`), `page_no`, `paragraph`
 
@@ -90,7 +90,7 @@ python tests/validate_output.py
 python tests/test_error_handling.py
 ```
 
-This runs eleven unittest methods with negative cases, then the existing actual-PDF
+This runs fourteen unittest methods with negative cases, then the existing actual-PDF
 and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
 data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
 2 for an incomplete assessment. Invalid input leaves old output untouched; check
@@ -107,3 +107,33 @@ Output is a mutable local JSON file, not an audit log or signed human approval.
 Source/version binding, authentication, retention/deletion, budget/input bounds
 and live quality/injection testing remain open. Provider-extension PR #3 stays a
 separate proposal; no personal fork or provider configuration was changed here.
+
+
+## Handoff and complete-response follow-up
+
+The current Policy-to-Controls-Extractor CLI emits segments, not controls. Its
+inactive export model uses `control_id` and `source_anchors`; this consumer expects
+`id` and describes a singular `source_anchor`. They are not a tested handoff.
+`depends_on` is therefore empty. A future explicit adapter needs producer/consumer
+revisions and a transfer test; this repair creates neither an adapter nor an
+automatic field rename. Manual caller-supplied controls still use the existing
+local contract. See [the producer](https://github.com/SAAF-Project/Policy-to-Controls-Extractor).
+
+All returned content blocks must be text and together form exactly one complete
+verdict. Previously a valid first block could hide extra text or a tool block;
+that now becomes an error record with the original control ID and exit 2. Tests
+include valid split JSON and contradictory/extra/tool blocks, with no provider
+call. This does not establish page accuracy or the normative meaning of a quote.
+
+Thank you for your contribution. In preparation for the SAAF symposium on
+8 December 2026, this follow-up completes the response contract and clarifies
+unproven agent dependencies. It was prepared without prior individual
+coordination and preserves the original standards contribution in this PR and
+Rohan Sobha's original implementation. The provider-extension contribution in
+[PR #3](https://github.com/SAAF-Project/judging-found-controls/pull/3) remains a
+separate proposal: its adapter must preserve completion status and all response
+blocks before integration with these checks. Validation is the synthetic suite
+above. Revert this follow-up commit, or the integration merge with its first
+parent after review, to restore the prior behavior without deleting history;
+that restoration also reintroduces the silent-discard defect. A complete backup
+and restored-clone integrity check are recorded in the private quality-run dossier.

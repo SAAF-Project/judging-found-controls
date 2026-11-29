@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 os.environ["ANTHROPIC_API_KEY"] = "test-key"
 
 content_block = MagicMock()
+content_block.type = "text"
 content_block.text = "NOT VALID JSON {{{{"
 
 mock_message = MagicMock()

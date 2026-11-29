@@ -18,7 +18,7 @@ VALID = {'found': 'yes', 'page_no': 1, 'paragraph': 'Access must be reviewed.'}
 
 
 def client_for(payload, stop='end_turn'):
-    message = SimpleNamespace(content=[SimpleNamespace(text=json.dumps(payload))], stop_reason=stop)
+    message = SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(payload))], stop_reason=stop)
     client = mock.Mock()
     client.messages.create.return_value = message
     return client
@@ -48,6 +48,25 @@ class VerdictContract(unittest.TestCase):
             client = client_for(VALID)
             client.messages.create.return_value.content[0].text = raw
             with self.subTest(raw=raw), self.assertRaises(ValueError):
+                agent.judge_control(client, POLICY, {'id': 'C1'})
+
+
+    def test_all_text_blocks_must_form_one_complete_verdict(self):
+        client = client_for(VALID)
+        client.messages.create.return_value.content = [
+            SimpleNamespace(type="text", text='{"found":"yes",'),
+            SimpleNamespace(type="text", text='"page_no":1,"paragraph":"Access must be reviewed."}')]
+        self.assertEqual(agent.judge_control(client, POLICY, {'id': 'C1'}), VALID)
+
+    def test_extra_or_nontext_content_cannot_hide_behind_valid_first_block(self):
+        for extra in (SimpleNamespace(type="text", text="Correction: the first verdict is not supported."),
+                      SimpleNamespace(type="text", text=json.dumps({'found': 'no', 'page_no': 0, 'paragraph': ''})),
+                      SimpleNamespace(type="tool_use", id="synthetic", name="unused", input={}),
+                      SimpleNamespace(text="missing block type"),
+                      SimpleNamespace(type="text", text=None)):
+            client = client_for(VALID)
+            client.messages.create.return_value.content.append(extra)
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
                 agent.judge_control(client, POLICY, {'id': 'C1'})
 
 
@@ -117,6 +136,18 @@ class InputAndCli(unittest.TestCase):
 
     def test_malformed_response_stays_error_with_matching_input_ids(self):
         client = client_for(VALID | {'control_id': 'forged'})
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
+                mock.patch.object(agent, 'build_paged_policy_text', return_value=POLICY), \
+                mock.patch.object(agent.anthropic, 'Anthropic', return_value=client), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(agent.main(self.args), 2)
+        records = json.loads(self.output.read_text())
+        self.assertEqual([r['control_id'] for r in records], ['C1', 'C2'])
+        self.assertTrue(all(r['found'] == 'error' for r in records))
+
+    def test_multi_block_reply_is_error_for_every_original_control(self):
+        client = client_for(VALID)
+        client.messages.create.return_value.content.append(SimpleNamespace(type="tool_use", name="unused"))
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
                 mock.patch.object(agent, 'build_paged_policy_text', return_value=POLICY), \
                 mock.patch.object(agent.anthropic, 'Anthropic', return_value=client), \

@@ -163,9 +163,15 @@ def judge_control(
     )
     if getattr(message, 'stop_reason', None) != 'end_turn':
         raise ValueError('Model response incomplete or completion unknown')
-    if not message.content or not isinstance(getattr(message.content[0], 'text', None), str):
+    content = getattr(message, 'content', None)
+    if not isinstance(content, list) or not content:
         raise ValueError('Model returned no text verdict')
-    raw = message.content[0].text.strip()
+    if any(getattr(block, 'type', None) != 'text' or
+           not isinstance(getattr(block, 'text', None), str) for block in content):
+        raise ValueError('Model verdict must contain only text blocks')
+    # Validate the complete reply, never accept a first block while discarding
+    # another verdict, explanation or tool request that follows it.
+    raw = "\n".join(block.text for block in content).strip()
     try:
         verdict = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
     except ValueError:

@@ -20,6 +20,7 @@ os.environ["ANTHROPIC_API_KEY"] = "test-key"
 MOCK_VERDICT = json.dumps({"found": "yes", "page_no": 1, "paragraph": "The IT Security team is responsible for revoking all system credentials"})
 
 content_block = MagicMock()
+content_block.type = "text"
 content_block.text = MOCK_VERDICT
 
 mock_message = MagicMock()

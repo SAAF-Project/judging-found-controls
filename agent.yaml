@@ -7,7 +7,7 @@ category: Evidence validation
 language: Python
 description: Produce per-control draft grounding verdicts from a supplied policy PDF, with deterministic response and verbatim-quote checks before human review.
 tags: [evidence, control-validation, human-review]
-depends_on: [SAAF-Project/Policy-to-Controls-Extractor]
+depends_on: []
 mandate:
   purpose: Help an auditor review extracted controls without treating model-proposed findings as proof or allowing the response to replace input control identities.
   allowed_tools: [read_controls_json, extract_digital_pdf_text, call_configured_anthropic_model, validate_response, write_local_verdicts]
