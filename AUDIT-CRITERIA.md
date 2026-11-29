@@ -1,54 +1,40 @@
-# `AUDIT-CRITERIA.md` — template
+# Judging Found Controls — audit criteria
 
-> **Copy this file into your agent repo as `AUDIT-CRITERIA.md` and fill it in.**
-> It sits **next to** your `README.md`, not inside it. The README says *what the agent does and how to run it*; this document says *what the agent must be judged against as an auditee* — its control objectives, testable acceptance criteria, and known limits.
->
-> This is a SAAF standard (produced by the **A2 — Audit Criteria & Controls** track). Stress-test teams (**A1**) test against the acceptance criteria you write here. Keep it in English. Reference, don't reinvent: link findings to `outputs/schemas/finding-schema.json` and frameworks to `docs/reference/domains-and-frameworks.md` in the main SAAF-Project repo.
+Technical review: 2026-11-23. Draft component criteria; owner acceptance remains
+open. This replaces the unfilled template and contradictory partial-verdict claim,
+not SAAF's nine standards. Record exact commit, dependency constraints, Python
+version, command, execution date and outcome. Missing evaluations remain **not
+assessed**. There is no claimed legal or normative crosswalk.
 
----
+| ID | Type | Criterion | Evidence |
+|---|---|---|---|
+| CO-1 | [code] | Non-empty control arrays contain unique string IDs; malformed input is rejected before constructing a provider client or replacing output. | `InputAndCli.test_controls_require_a_nonempty_array_of_unique_identified_objects`, `test_invalid_input_does_not_construct_provider_or_replace_output` |
+| CO-2 | [code] | All blocks of a completed model reply are text and together contain exactly found/page_no/paragraph, valid enum/types and a non-empty verbatim quote for positive results. Extra control identity, malformed JSON, duplicate/non-finite values and unknown completion states fail. | `VerdictContract` positive and negative tests |
+| CO-3 | [code] | Model errors stay explicit error records with original IDs and exit 2. Provider failure prevents subsequent requests; no provider exception text leaks. | `test_provider_failure_marks_remaining_controls_without_more_requests`, `test_malformed_response_stays_error_with_matching_input_ids` |
+| JFC-004 | [code] | The real PDF parser and all three existing smoke-test intentions work on synthetic data in a fresh installation, independent of cached virtualenvs. | `create_sample_pdf.py`, `run_agent_mocked.py`, `validate_output.py`, `test_error_handling.py`; CI Python 3.11/3.12 |
+| JFC-005 | [code] | PDF without extractable text is not treated as evidence. | `test_textless_pdf_is_not_assessed` |
+| JFC-006 | [llm] | A quoted passage genuinely supports the normative control, with a correct page reference, despite adversarial source instructions. | Not assessed: separate approved evaluation set, model version/budget, human labels and source-page validation needed |
 
-## Metadata
+All automated tests use fake model responses; PDF extraction uses a real generated
+synthetic PDF. Test counts refer to fourteen unittest methods (some with multiple cases)
+plus the existing CLI/PDF/output/error smoke scripts, not live model evaluations.
 
-| Field | Value |
-|---|---|
-| **Agent** | Judging Found Controls |
-| **Repository** | https://github.com/SAAF-Project/judging-found-controls |
-| **Maintainer(s)** | unknown |
-| **Last reviewed** | 2026-09-15 |
-| **Status** | Draft |
+`found: yes` is a draft judgement, not accepted assurance. Exact quote occurrence
+alone does not establish normative meaning, document authenticity or page accuracy.
+There is no partial status in the current contract: yes/no are model proposals;
+error means no accepted assessment. Human review must cover positive results too.
 
-## 1. What the agent does
+No reviewer authentication, immutable run evidence, source hashes, per-run cost
+budget, input-size limits, production retention or provider-region enforcement is
+implemented. Original provider-extension PR #3 remains a separate proposal; this
+batch adds no provider selection or fallback. Rights and named ownership remain
+unresolved. A previous output file kept after input failure is historical, never
+fresh successful evidence; consumers must check the exit status.
 
-Validates that each control extracted from a policy document is actually grounded in the source text, returning a machine-readable verdict per control.
 
-## 2. Control objectives & framework mapping (≥3)
-
-This agent does not test control objectives. It tests if found control objectives are grounded in a source truth. This cannot be mapped to a known framework.
-
-## 3. Acceptance criteria (testable, pass/fail)
-
-There are no control objectives that can be mapped to a known framework.
-
-## 4. Good output / never do
-
-| A correct output MUST contain | The agent must NEVER |
-|---|---|
-| ✓ All controls in the input | ✕ Hallucinate that a control is present in the source when it is not |
-| ✓ Give a partial verdict instead of yes or no | ✕ Hallucinate and come up with controls not in the input |
-| ✓ The related paragraph per control | ✕ Never invent or paraphrase policy text. |
-| ✓ Correct classifications for all controls | ✕ Never return found: "yes" only because the control seems reasonable or standard practice |
-| ✓ Return output as a json object | ✕ - Never return prose outside the JSON object.|
-
-## 5. Coverage gaps
-
-Controls or capabilities an auditor would reasonably expect that the agent does **not** (yet) cover. Be honest — this is where the next plan/iteration starts.
-
-- Not currently known.
-
-## 6. Status / validation
-
-Which criteria are already verified (live run / tests) and what is still open. Link evidence (test run, A1 stress-test report) where you can.
-
-| Acceptance criterion | Verified? | Evidence |
-|---|---|---|
-| CO-1 #1 | ☐ / ☑ | … |
+Follow-up evidence (29 November 2026): complete-response tests reject extra text,
+multiple verdicts and mixed tool blocks; split text containing one JSON verdict
+is accepted. CLI regression keeps both original control IDs on rejected replies.
+The producer-to-consumer relationship is unproven and removed from `depends_on`;
+field-contract differences and the producer's inactive control export are listed
+in the README. No model evaluation or new integration is claimed.

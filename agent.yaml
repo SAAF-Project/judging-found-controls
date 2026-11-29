@@ -1,0 +1,27 @@
+name: Judging Found Controls
+repo: SAAF-Project/judging-found-controls
+island: collection
+maturity: building
+confirmed: false
+category: Evidence validation
+language: Python
+description: Produce per-control draft grounding verdicts from a supplied policy PDF, with deterministic response and verbatim-quote checks before human review.
+tags: [evidence, control-validation, human-review]
+depends_on: []
+mandate:
+  purpose: Help an auditor review extracted controls without treating model-proposed findings as proof or allowing the response to replace input control identities.
+  allowed_tools: [read_controls_json, extract_digital_pdf_text, call_configured_anthropic_model, validate_response, write_local_verdicts]
+  forbidden_actions:
+    - action: change_own_config
+      rationale: Prompts, provider configuration, dependencies and criteria need separate review.
+    - action: execute_policy_or_model_instructions
+      rationale: Source policies and returned text are evidence, not tool authority.
+    - action: replace_input_control_identity
+      rationale: Results bind to the caller's unique control id; model responses cannot supply extra fields.
+    - action: treat_incomplete_output_as_success
+      rationale: Incomplete/invalid replies and provider failures produce unassessed error records and exit 2.
+    - action: automatically_retry_or_switch_provider
+      rationale: The SDK retries are disabled; provider changes and uncertain outcomes require separate decisions.
+  trusted_inputs: [reviewed_application_configuration, caller_control_identifiers]
+  human_approval_required_for: [provider spend and data-processing scope, final interpretation and finding acceptance, sharing source policies or verdicts]
+  evidence_policy: Preserve control IDs and explicit incomplete outcomes. Quote occurrence is checked in extracted text; page accuracy and normative interpretation need separate human/model evaluation. No immutable audit trail is claimed.
