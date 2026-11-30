@@ -42,6 +42,25 @@ builder result keeps its string display format. A caller who serializes that
 display or constructs marker-delimited text needs to retain the original pages
 separately for citation validation.
 
+### Versioned Policy-to-Controls handoff
+
+Use the bound mode for the local producer-to-judge route:
+
+```bash
+python agent.py --require-bound-controls --controls controls.json --policy policy.pdf --output new-verdicts.json
+```
+
+Judging verifies the PDF bytes, the exact ordered physical page texts, the
+control count, and each citation before constructing the provider client. A
+failed or unfinished verdict prevents the final bound file. For complete runs
+the versioned result includes the input-policy and control-payload hashes and
+the ordered verdicts keyed by control ID. Keep the original handoff and result
+together. Use a new output path. A bound file is never overwritten.
+
+The ordinary unbound CLI retains its array format and error behaviour. The
+versioned transfer is a local draft check. Reviewers still assess normative
+coverage, accuracy and authorisation to use the material.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).

@@ -17,10 +17,15 @@ import math
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
+from typing import BinaryIO
 
 import anthropic
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException
+from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
+
+from handoff_input import is_bound_handoff, publish_verdicts, validate_handoff
 
 MODEL = "claude-sonnet-4-6"
 MAX_TOKENS = 512
@@ -97,8 +102,15 @@ Rules for the `paragraph` field:
 
 
 def load_controls(path: str) -> list:
+    return _controls_from_data(_load_control_data(path))
+
+
+def _load_control_data(path: str):
     with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
+        return json.load(f, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
+
+
+def _controls_from_data(data) -> list:
     if isinstance(data, dict) and "controls" in data:
         data = data['controls']
     if not isinstance(data, list) or not data:
@@ -144,7 +156,7 @@ class PagedPolicyText(str):
         return result
 
 
-def build_paged_policy_text(pdf_path: str) -> PagedPolicyText:
+def build_paged_policy_text(pdf_path: str | BinaryIO) -> PagedPolicyText:
     """Read physical PDF pages, retaining the historical string display format."""
     with pdfplumber.open(pdf_path) as pdf:
         pages = tuple(page.extract_text() or "" for page in pdf.pages)
@@ -215,6 +227,8 @@ def main(argv=None) -> int:
     parser.add_argument("--controls", required=True, help="Path to controls JSON file")
     parser.add_argument("--policy", required=True, help="Path to source policy PDF")
     parser.add_argument("--output", default="judge_verdicts.json", help="Output file path")
+    parser.add_argument('--require-bound-controls', action='store_true',
+                        help='Require the versioned Policy-to-Controls handoff and matching source PDF')
     args = parser.parse_args(argv)
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
@@ -223,9 +237,17 @@ def main(argv=None) -> int:
         return 2
 
     try:
-        controls = load_controls(args.controls)
-        policy_text = build_paged_policy_text(args.policy)
-    except (ValueError, OSError, PDFException):
+        data = _load_control_data(args.controls)
+        bound = args.require_bound_controls or is_bound_handoff(data)
+        output = Path(args.output)
+        if bound:
+            if not output.parent.is_dir() or output.exists() or output.is_symlink():
+                raise ValueError('Bound verdicts require a new output path')
+            controls, policy_text = validate_handoff(data, Path(args.policy), build_paged_policy_text)
+        else:
+            controls = _controls_from_data(data)
+            policy_text = build_paged_policy_text(args.policy)
+    except (ValueError, OSError, RecursionError, PDFException, MalformedPDFException, PdfminerException):
         print('Input could not be assessed; no output written.', file=sys.stderr)
         return 2
     client = anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=60.0)
@@ -255,12 +277,21 @@ def main(argv=None) -> int:
             }
         results.append(result)
 
-    with open(args.output, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2, ensure_ascii=False)
-
     found = sum(1 for r in results if r["found"] == "yes")
     missing = sum(1 for r in results if r["found"] == "no")
     errors = sum(1 for r in results if r["found"] == "error")
+    if bound:
+        if errors:
+            print('Bound control evaluation was incomplete; no final verdict file written.', file=sys.stderr)
+            return 2
+        try:
+            publish_verdicts(output, data, results)
+        except OSError:
+            print('Bound verdict output was not published. Check the destination before retrying.', file=sys.stderr)
+            return 2
+    else:
+        with open(args.output, "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=2, ensure_ascii=False)
     print(f"\nDone. {len(results)} controls judged: {found} found, {missing} not found, {errors} errors.")
     print(f"Results written to {args.output}")
     return 2 if errors else 0

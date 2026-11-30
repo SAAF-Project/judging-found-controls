@@ -40,3 +40,11 @@ is accepted. CLI regression keeps both original control IDs on rejected replies.
 The producer-to-consumer relationship is unproven and removed from `depends_on`;
 field-contract differences and the producer's inactive control export are listed
 in the README. No model evaluation or new integration is claimed.
+
+### Versioned Policy-to-Controls intake
+
+[code] A bound run must verify the input profile, PDF bytes, physical-page texts,
+unique IDs, count and citations before contacting a model. The result carries
+the policy, page-text and control-payload digests. Incomplete bound runs create
+no final verdict file. Verify these conditions with `tests/test_bound_handoff.py`.
+The manual audit judgment and authenticity of the policy remain separate.
