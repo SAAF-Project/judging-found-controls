@@ -1,0 +1,99 @@
+"""Validate the local Policy-to-Controls v1 handoff before any judging call."""
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+FORMAT = 'saaf.policy-controls.judging.v1'
+FIELDS = {'id', 'who', 'what', 'why', 'when', 'where', 'how', 'source_anchor'}
+
+
+def digest(data):
+    canonical = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
+    return sha256(canonical).hexdigest()
+
+
+def is_bound_handoff(data):
+    return isinstance(data, dict) and (
+        str(data.get('format', '')).startswith('saaf.policy-controls.judging.')
+        or data.get('status') == 'draft_controls'
+        or {'controls_count', 'policy', 'payload_sha256'} <= data.keys())
+
+
+def validate_handoff(data, policy_path, page_parser):
+    if (not isinstance(data, dict) or data.keys() != {'format', 'status', 'policy', 'controls_count',
+                                                      'controls', 'payload_sha256'}
+            or data['format'] != FORMAT or data['status'] != 'draft_controls'):
+        raise ValueError('Unsupported control handoff format or stage')
+    body = {key: value for key, value in data.items() if key != 'payload_sha256'}
+    if data['payload_sha256'] != digest(body):
+        raise ValueError('Control handoff checksum mismatch')
+    policy = data['policy']
+    if (not isinstance(policy, dict) or policy.keys() != {'name', 'sha256', 'physical_pages', 'page_text_sha256'}
+            or policy_path.suffix.lower() != '.pdf' or policy.get('name') != policy_path.name
+            or type(policy.get('physical_pages')) is not int or policy['physical_pages'] <= 0):
+        raise ValueError('Missing or invalid policy binding')
+    controls = data['controls']
+    if (not isinstance(controls, list) or not controls or type(data['controls_count']) is not int
+            or len(controls) != data['controls_count']):
+        raise ValueError('Control handoff is incomplete')
+    raw = policy_path.read_bytes()
+    if policy['sha256'] != sha256(raw).hexdigest():
+        raise ValueError('Policy bytes differ from the producer handoff')
+    paged_text = page_parser(BytesIO(raw))
+    if len(paged_text.pages) != policy['physical_pages']:
+        raise ValueError('Physical PDF page count differs')
+    if digest(paged_text.pages) != policy['page_text_sha256']:
+        raise ValueError('Extracted page text differs from the submitted handoff')
+    identifiers = set()
+    for control in controls:
+        if (not isinstance(control, dict) or control.keys() != FIELDS | {'open_questions', 'source_anchors'}
+                or any(not isinstance(control[key], str) or not control[key].strip() for key in FIELDS)
+                or not isinstance(control['open_questions'], list)
+                or any(not isinstance(value, str) for value in control['open_questions'])
+                or control['id'].strip() != control['id'] or control['id'] in identifiers):
+            raise ValueError('Each bound control requires a unique ID and complete fields')
+        identifiers.add(control['id'])
+        validate_anchors(control, paged_text.pages)
+    return controls, paged_text
+
+
+def validate_anchors(control, pages):
+    anchors = control['source_anchors']
+    if not isinstance(anchors, list) or not anchors:
+        raise ValueError('A bound control is missing its source locator')
+    descriptions = []
+    for item in anchors:
+        if (not isinstance(item, dict) or item.keys() != {'page_no', 'quote'}
+                or type(item['page_no']) is not int or not 1 <= item['page_no'] <= len(pages)
+                or not isinstance(item['quote'], str) or not item['quote'].strip()):
+            raise ValueError('Invalid physical citation in the handoff')
+        number, quote = item['page_no'], item['quote']
+        text = pages[number - 1]
+        start = text.find(quote)
+        if start == -1 or text.find(quote, start + 1) != -1 or any(
+                index != number and quote in page for index, page in enumerate(pages, start=1)):
+            raise ValueError('Quoted source must occur exactly once at the declared physical page')
+        locator = f'Physical PDF page {number}: {quote}'
+        if locator in descriptions:
+            raise ValueError('Duplicate physical citation')
+        descriptions.append(locator)
+    if '; '.join(descriptions) != control['source_anchor']:
+        raise ValueError('The text citation differs from the physical source locator')
+
+
+def publish_verdicts(output: Path, data, results):
+    payload = {'format': 'saaf.policy-controls.judging-result.v1', 'policy_sha256': data['policy']['sha256'],
+               'policy_page_text_sha256': data['policy']['page_text_sha256'],
+               'controls_payload_sha256': data['payload_sha256'], 'verdicts': results}
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        path = Path(tmp) / 'verdicts.json'
+        with path.open('x', encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(payload, stream, indent=2, ensure_ascii=False)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(path, output)

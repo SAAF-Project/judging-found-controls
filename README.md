@@ -62,6 +62,26 @@ builder result keeps its string display format. A caller who serializes that
 display or constructs marker-delimited text needs to retain the original pages
 separately for citation validation.
 
+### Versioned Policy-to-Controls handoff
+
+Run the local producer-to-judge route with explicit bound intake:
+
+```bash
+python agent.py --require-bound-controls --controls controls.json --policy policy.pdf --output new-verdicts.json
+```
+
+Recognizable handoff envelopes require `--require-bound-controls`. Judging
+verifies the PDF bytes, the exact ordered physical page texts, the control count,
+the unique control IDs and each citation before constructing the selected
+provider client. The first failed or unfinished verdict ends the run without
+publishing a bound file. Complete results include the PDF, page-text and
+control-payload hashes and the verdicts in control order. Keep the input handoff
+and result together. Use a new output path.
+
+The ordinary unbound CLI retains its array format and error behaviour. The
+versioned transfer is a local draft check. Reviewers still assess normative
+coverage, accuracy and authorisation to use the material.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).
@@ -117,13 +137,14 @@ python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints
 python -m pip check
 python -m unittest discover -s tests -p test_contract.py -v
 python -m unittest discover -s tests -p test_providers.py -v
+python -m unittest discover -s tests -p test_bound_handoff.py -v
 python tests/create_sample_pdf.py
 python tests/run_agent_mocked.py
 python tests/validate_output.py
 python tests/test_error_handling.py
 ```
 
-This runs the contract and provider SDK transport tests, then the existing
+This runs the verdict, provider SDK transport and bound-intake tests, then the existing
 actual-PDF and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
 data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
 2 for an incomplete assessment. Invalid input leaves old output untouched; check
@@ -138,22 +159,19 @@ control ID. Errors do not echo raw provider or model text. Anthropic needs an
 need exactly one completed assistant choice with `finish_reason: stop`, text
 content and no refusal, tool call, function call or audio output.
 
-Output is a mutable local JSON file, not an audit log or signed human approval.
-Source/version binding, authentication, retention/deletion, budget/input bounds
+Output is local JSON. Authentication, retention/deletion, budget/input bounds
 and live quality/injection testing remain open. The SDK tests use synthetic
-responses over in-process transports. Endpoint operation and model quality have
-not been assessed.
+responses over in-process transports.
 
 
 ## Handoff and complete-response follow-up
 
-The current Policy-to-Controls-Extractor CLI emits segments, not controls. Its
-inactive export model uses `control_id` and `source_anchors`; this consumer expects
-`id` and describes a singular `source_anchor`. They are not a tested handoff.
-`depends_on` is therefore empty. A future explicit adapter needs producer/consumer
-revisions and a transfer test; this repair creates neither an adapter nor an
-automatic field rename. Manual caller-supplied controls still use the existing
-local contract. See [the producer](https://github.com/SAAF-Project/Policy-to-Controls-Extractor).
+The ordinary Policy-to-Controls route emits segments. The local GAP-006 producer
+candidate adds an optional `--judging-output` flag that exports the versioned
+control handoff. The producer maps its `control_id` values to this consumer's
+`id` values. Its exact revision and synthetic end-to-end evidence are recorded
+with the local integration. `depends_on` remains empty because callers choose
+the bound route explicitly.
 
 All returned content blocks must be text and together form exactly one complete
 verdict. Previously a valid first block could hide extra text or a tool block;
