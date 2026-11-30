@@ -238,7 +238,7 @@ def _judge_prepared_control(client, pages, user_prompt, *, bounded: bool = False
     raw = client.complete(SYSTEM_PROMPT, user_prompt, MAX_TOKENS, **options)
     try:
         verdict = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ValueError('Model returned invalid or ambiguous JSON') from None
     if not isinstance(verdict, dict) or set(verdict) != {'found', 'page_no', 'paragraph'}:
         raise ValueError('Verdict must contain exactly found, page_no and paragraph')

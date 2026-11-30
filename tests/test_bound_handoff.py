@@ -180,6 +180,16 @@ class BoundHandoff(unittest.TestCase):
             adapter.complete('system', 'user', 512, max_text_bytes=len(response))
         self.assertEqual(adapter.complete('system', 'user', 512, max_text_bytes=len(response) + 1), response)
 
+    def test_deeply_nested_decoded_verdict_uses_incomplete_exit_contract(self):
+        self.payload.update(controls=[self.row, self.row | {'id': 'C-2'}], controls_count=2)
+        self.write_package()
+        client = self.provider_stub()
+        client.messages.create.return_value.content[0].text = '[' * 1500 + '0' + ']' * 1500
+        with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+            self.assertEqual(agent.main(self.args), 2)
+        client.messages.create.assert_called_once()
+        self.assertFalse(self.output.exists())
+
     def test_bound_output_carries_exact_source_and_controls_digest(self):
         self.write_package()
         reply = {'found': 'yes', 'page_no': 2, 'paragraph': QUOTE}
