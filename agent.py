@@ -234,9 +234,8 @@ def _judge_prepared_control(client, pages, user_prompt, *, bounded: bool = False
     # Retain the historical direct Anthropic SDK argument for Python callers.
     if not isinstance(client, llm_providers.LLMClient):
         client = llm_providers.AnthropicClient(client, MODEL)
-    raw = client.complete(SYSTEM_PROMPT, user_prompt, MAX_TOKENS)
-    if bounded and len(raw.encode('utf-8')) > MAX_VERDICT_BYTES:
-        raise ReviewLimitError(f'A decoded verdict exceeds {MAX_VERDICT_BYTES} UTF-8 bytes')
+    options = {'max_text_bytes': MAX_VERDICT_BYTES} if bounded else {}
+    raw = client.complete(SYSTEM_PROMPT, user_prompt, MAX_TOKENS, **options)
     try:
         verdict = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
     except ValueError:

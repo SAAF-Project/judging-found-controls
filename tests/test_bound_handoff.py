@@ -152,15 +152,33 @@ class BoundHandoff(unittest.TestCase):
             self.assertEqual(agent.main(self.args), 0)
         self.assertEqual(client.messages.create.call_count, 2)
 
-    def test_oversized_decoded_verdict_stops_next_call_and_keeps_output_absent(self):
+    def test_valid_json_with_excess_padding_stops_next_call_and_keeps_output_absent(self):
         self.payload.update(controls=[self.row, self.row | {'id': 'C-2'}], controls_count=2)
         self.write_package()
         client = self.provider_stub()
-        client.messages.create.return_value.content[0].text = 'é' * (agent.MAX_VERDICT_BYTES // 2 + 1)
+        block = client.messages.create.return_value.content[0]
+        at_limit = block.text.ljust(agent.MAX_VERDICT_BYTES)
+        block.text = at_limit + ' '
         with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
             self.assertEqual(agent.main(self.args), 2)
         client.messages.create.assert_called_once()
         self.assertFalse(self.output.exists())
+        block.text = at_limit
+        client.reset_mock()
+        with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+            self.assertEqual(agent.main(self.args), 0)
+        self.assertEqual(client.messages.create.call_count, 2)
+
+    def test_openai_compatible_adapter_counts_padding_before_trimming(self):
+        response = '{"found":"no","page_no":0,"paragraph":""}'
+        message = SimpleNamespace(role='assistant', content=response + ' ')
+        raw_client = mock.Mock()
+        raw_client.chat.completions.create.return_value = SimpleNamespace(choices=[
+            SimpleNamespace(index=0, finish_reason='stop', message=message)])
+        adapter = agent.llm_providers.OpenAICompatibleClient(raw_client, 'fixture-model')
+        with self.assertRaisesRegex(ValueError, 'byte limit'):
+            adapter.complete('system', 'user', 512, max_text_bytes=len(response))
+        self.assertEqual(adapter.complete('system', 'user', 512, max_text_bytes=len(response) + 1), response)
 
     def test_bound_output_carries_exact_source_and_controls_digest(self):
         self.write_package()
