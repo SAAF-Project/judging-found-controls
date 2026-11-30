@@ -27,8 +27,8 @@ meaning, document authenticity and the PDF's rendered page labels.
 There is no partial status in the current contract: yes/no are model proposals;
 error means no accepted assessment. Human review must cover positive results too.
 
-No reviewer authentication, immutable run evidence, per-run cost
-budget, input-size limits, production retention or provider-region enforcement is
+No reviewer authentication, immutable run evidence, monetary run budget,
+production retention or provider-region enforcement is
 implemented. Provider-extension PR #3 enables explicit selection and retains
 Anthropic as the default. Rights and named ownership remain unresolved. A previous output file kept after input failure is historical, never
 fresh successful evidence; consumers must check the exit status.
@@ -48,3 +48,10 @@ the policy, page-text and control-payload digests. Incomplete bound runs stop
 subsequent model requests and create no final verdict file. Verify these
 conditions with `tests/test_bound_handoff.py`.
 The manual audit judgment and authenticity of the policy remain separate.
+
+[code] JFC-008 The bound route refuses non-regular files and input beyond its
+documented byte, page, control-count or aggregate prompt budgets before creating
+a provider client. An oversized decoded verdict stops the run without a final
+file or further requests. Boundary checks use native synthetic PDFs and mocked
+provider responses in `tests/test_bound_handoff.py`. This criterion covers the
+application limits in the README. Billing and whole-run deadlines remain open.

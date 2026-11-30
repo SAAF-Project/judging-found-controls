@@ -25,12 +25,19 @@ import pdfplumber
 from pdfminer.pdfexceptions import PDFException
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
-from handoff_input import is_bound_handoff, publish_verdicts, validate_handoff
+from handoff_input import (
+    MAX_HANDOFF_BYTES, ReviewLimitError, is_bound_handoff, publish_verdicts,
+    read_review_input, validate_handoff,
+)
 
 import llm_providers
 
 MODEL = llm_providers.DEFAULT_ANTHROPIC_MODEL
 MAX_TOKENS = 512
+MAX_POLICY_PAGES = 32
+MAX_PROMPT_BYTES = 64 * 1024
+MAX_BATCH_PROMPT_BYTES = 512 * 1024
+MAX_VERDICT_BYTES = 16 * 1024
 
 SYSTEM_PROMPT = """You are a rigorous audit evidence examiner. Your sole task is to determine whether a
 structured control object is actually grounded in a supplied policy document.
@@ -107,9 +114,14 @@ def load_controls(path: str) -> list:
     return _controls_from_data(_load_control_data(path))
 
 
-def _load_control_data(path: str):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
+def _load_control_data(path: str, *, bounded: bool = False):
+    source = Path(path)
+    if bounded:
+        raw = read_review_input(source, MAX_HANDOFF_BYTES, 'Control handoff')
+        text = raw.decode('utf-8')
+    else:
+        text = source.read_text(encoding='utf-8')
+    return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
 
 
 def _controls_from_data(data) -> list:
@@ -158,20 +170,28 @@ class PagedPolicyText(str):
         return result
 
 
-def build_paged_policy_text(pdf_path: str | BinaryIO) -> PagedPolicyText:
+def build_paged_policy_text(pdf_path: str | BinaryIO, *, bounded: bool = False) -> PagedPolicyText:
     """Read physical PDF pages, retaining the historical string display format."""
-    with pdfplumber.open(pdf_path) as pdf:
-        pages = tuple(page.extract_text() or "" for page in pdf.pages)
+    selected = range(1, MAX_POLICY_PAGES + 2) if bounded else None
+    with pdfplumber.open(pdf_path, pages=selected) as pdf:
+        if bounded and len(pdf.pages) > MAX_POLICY_PAGES:
+            raise ReviewLimitError(f'Policy PDF exceeds {MAX_POLICY_PAGES} physical pages')
+        pages = []
+        text_bytes = 0
+        for page in pdf.pages:
+            text = page.extract_text() or ''
+            if bounded:
+                text_bytes += len(text.encode('utf-8'))
+                if text_bytes > MAX_PROMPT_BYTES:
+                    raise ReviewLimitError(f'Policy text exceeds {MAX_PROMPT_BYTES} UTF-8 bytes')
+                page.close()
+            pages.append(text)
     if not any(text.strip() for text in pages):
         raise ValueError('PDF has no extractable text; OCR is not implemented')
     return PagedPolicyText(pages)
 
 
-def judge_control(
-    client: anthropic.Anthropic | llm_providers.LLMClient,
-    policy_text: PagedPolicyText | Sequence[str],
-    control: dict,
-) -> dict:
+def _prepare_prompt(policy_text: PagedPolicyText | Sequence[str], control: dict):
     pages = policy_text.pages if isinstance(policy_text, PagedPolicyText) else policy_text
     if not isinstance(pages, Sequence) or isinstance(pages, (str, bytes)):
         raise ValueError('Physical PDF pages are required; pass the builder result or a sequence of page texts')
@@ -182,10 +202,41 @@ def judge_control(
         "policy_pages": [{"page_no": i, "text": page} for i, page in enumerate(pages, 1)],
         "control": control,
     }, ensure_ascii=False)
+    return pages, user_prompt
+
+
+def _prepare_bound_prompts(policy_text, controls):
+    prompts = []
+    total = 0
+    system_bytes = len(SYSTEM_PROMPT.encode('utf-8'))
+    for control in controls:
+        _, prompt = _prepare_prompt(policy_text, control)
+        size = system_bytes + len(prompt.encode('utf-8'))
+        if size > MAX_PROMPT_BYTES:
+            raise ReviewLimitError(f'A judging prompt exceeds {MAX_PROMPT_BYTES} UTF-8 bytes')
+        total += size
+        if total > MAX_BATCH_PROMPT_BYTES:
+            raise ReviewLimitError(f'The judging batch exceeds {MAX_BATCH_PROMPT_BYTES} UTF-8 prompt bytes')
+        prompts.append(prompt)
+    return prompts
+
+
+def judge_control(
+    client: anthropic.Anthropic | llm_providers.LLMClient,
+    policy_text: PagedPolicyText | Sequence[str],
+    control: dict,
+) -> dict:
+    pages, user_prompt = _prepare_prompt(policy_text, control)
+    return _judge_prepared_control(client, pages, user_prompt)
+
+
+def _judge_prepared_control(client, pages, user_prompt, *, bounded: bool = False) -> dict:
     # Retain the historical direct Anthropic SDK argument for Python callers.
     if not isinstance(client, llm_providers.LLMClient):
         client = llm_providers.AnthropicClient(client, MODEL)
     raw = client.complete(SYSTEM_PROMPT, user_prompt, MAX_TOKENS)
+    if bounded and len(raw.encode('utf-8')) > MAX_VERDICT_BYTES:
+        raise ReviewLimitError(f'A decoded verdict exceeds {MAX_VERDICT_BYTES} UTF-8 bytes')
     try:
         verdict = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
     except ValueError:
@@ -227,8 +278,8 @@ def main(argv=None) -> int:
 
     provider = args.provider or os.environ.get("AGENT_PROVIDER") or "anthropic"
     try:
-        data = _load_control_data(args.controls)
         bound = args.require_bound_controls
+        data = _load_control_data(args.controls, bounded=bound)
         if not bound and is_bound_handoff(data):
             print('Versioned control handoffs require --require-bound-controls.', file=sys.stderr)
             return 2
@@ -236,10 +287,16 @@ def main(argv=None) -> int:
         if bound:
             if not output.parent.is_dir() or output.exists() or output.is_symlink():
                 raise ValueError('Bound verdicts require a new output path')
-            controls, policy_text = validate_handoff(data, Path(args.policy), build_paged_policy_text)
+            controls, policy_text = validate_handoff(
+                data, Path(args.policy), lambda source: build_paged_policy_text(source, bounded=True)
+            )
+            bound_prompts = _prepare_bound_prompts(policy_text, controls)
         else:
             controls = _controls_from_data(data)
             policy_text = build_paged_policy_text(args.policy)
+    except ReviewLimitError as exc:
+        print(f'Input could not be assessed: {exc}. No output written.', file=sys.stderr)
+        return 2
     except (ValueError, OSError, RecursionError, PDFException, MalformedPDFException, PdfminerException):
         print('Input could not be assessed; no output written.', file=sys.stderr)
         return 2
@@ -257,13 +314,16 @@ def main(argv=None) -> int:
     results = []
     provider_failed = False
     verdict_errors = (ValueError, KeyError, *llm_providers.PROVIDER_ERRORS)
-    for control in controls:
+    for index, control in enumerate(controls):
         control_id = control.get("id", "UNKNOWN")
         print('  Judging control ...', end=' ', flush=True)
         try:
             if provider_failed:
                 raise ValueError('Not assessed after provider failure')
-            verdict = judge_control(client, policy_text, control)
+            if bound:
+                verdict = _judge_prepared_control(client, policy_text.pages, bound_prompts[index], bounded=True)
+            else:
+                verdict = judge_control(client, policy_text, control)
             result = {"control_id": control_id, **verdict}
             print(f"found={verdict['found']}")
         except verdict_errors as exc:

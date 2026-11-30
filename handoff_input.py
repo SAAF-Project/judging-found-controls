@@ -4,10 +4,32 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 
 FORMAT = 'saaf.policy-controls.judging.v1'
 FIELDS = {'id', 'who', 'what', 'why', 'when', 'where', 'how', 'source_anchor'}
+MAX_HANDOFF_BYTES = 512 * 1024
+MAX_POLICY_BYTES = 8 * 1024 * 1024
+MAX_CONTROLS = 20
+
+
+class ReviewLimitError(ValueError):
+    """The requested bound review is outside its resource envelope."""
+
+
+def read_review_input(path: Path, max_bytes: int, description: str) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as stream:
+        metadata = os.fstat(stream.fileno())
+        if not S_ISREG(metadata.st_mode):
+            raise ReviewLimitError(f'{description} must be a regular file')
+        if metadata.st_size > max_bytes:
+            raise ReviewLimitError(f'{description} exceeds {max_bytes} bytes')
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ReviewLimitError(f'{description} exceeds {max_bytes} bytes')
+    return raw
 
 
 def digest(data):
@@ -27,9 +49,6 @@ def validate_handoff(data, policy_path, page_parser):
                                                       'controls', 'payload_sha256'}
             or data['format'] != FORMAT or data['status'] != 'draft_controls'):
         raise ValueError('Unsupported control handoff format or stage')
-    body = {key: value for key, value in data.items() if key != 'payload_sha256'}
-    if data['payload_sha256'] != digest(body):
-        raise ValueError('Control handoff checksum mismatch')
     policy = data['policy']
     if (not isinstance(policy, dict) or policy.keys() != {'name', 'sha256', 'physical_pages', 'page_text_sha256'}
             or policy_path.suffix.lower() != '.pdf' or policy.get('name') != policy_path.name
@@ -39,7 +58,12 @@ def validate_handoff(data, policy_path, page_parser):
     if (not isinstance(controls, list) or not controls or type(data['controls_count']) is not int
             or len(controls) != data['controls_count']):
         raise ValueError('Control handoff is incomplete')
-    raw = policy_path.read_bytes()
+    if len(controls) > MAX_CONTROLS:
+        raise ReviewLimitError(f'Control handoff exceeds {MAX_CONTROLS} controls')
+    body = {key: value for key, value in data.items() if key != 'payload_sha256'}
+    if data['payload_sha256'] != digest(body):
+        raise ValueError('Control handoff checksum mismatch')
+    raw = read_review_input(policy_path, MAX_POLICY_BYTES, 'Policy PDF')
     if policy['sha256'] != sha256(raw).hexdigest():
         raise ValueError('Policy bytes differ from the producer handoff')
     paged_text = page_parser(BytesIO(raw))

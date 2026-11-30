@@ -82,6 +82,20 @@ The ordinary unbound CLI retains its array format and error behaviour. The
 versioned transfer is a local draft check. Reviewers still assess normative
 coverage, accuracy and authorisation to use the material.
 
+The bound route accepts a regular JSON file up to 512 KiB, a regular PDF up to
+8 MiB and 32 physical pages, and up to 20 controls. It prepares every request
+before constructing a provider client. Extracted text and each combined system
+and user prompt are capped at 64 KiB of UTF-8. The total prompt budget is
+512 KiB per run, including the policy text repeated for each control. An input
+above a limit ends the run with exit 2 before any provider call.
+
+There is at most one request per control. Each request asks for at most 512
+output tokens. A decoded verdict above 16 KiB is rejected before JSON parsing;
+the SDK has already received the response at that point. The byte limits
+describe application data. Exact token billing, transport response size, PDF
+decompression cost and whole-run time need separate controls. These limits
+were prepared with AI assistance for the SAAF symposium on 8 December 2026.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).
@@ -159,9 +173,10 @@ control ID. Errors do not echo raw provider or model text. Anthropic needs an
 need exactly one completed assistant choice with `finish_reason: stop`, text
 content and no refusal, tool call, function call or audio output.
 
-Output is local JSON. Authentication, retention/deletion, budget/input bounds
-and live quality/injection testing remain open. The SDK tests use synthetic
-responses over in-process transports.
+Output is local JSON. Authentication, retention/deletion, a monetary budget,
+and live quality/injection testing remain open. The ordinary CLI retains its
+existing input behaviour. The SDK tests use synthetic responses over
+in-process transports.
 
 
 ## Handoff and complete-response follow-up

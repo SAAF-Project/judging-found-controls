@@ -11,7 +11,7 @@ from unittest import mock
 from fpdf import FPDF
 
 import agent
-from handoff_input import FORMAT, digest
+from handoff_input import FORMAT, MAX_CONTROLS, MAX_HANDOFF_BYTES, MAX_POLICY_BYTES, digest
 
 QUOTE = 'Retain the approval record.'
 
@@ -38,8 +38,11 @@ class BoundHandoff(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}, clear=True))
 
     def write_policy(self, label):
+        self.write_pages((label, QUOTE))
+
+    def write_pages(self, contents):
         pdf = FPDF()
-        for content in (label, QUOTE):
+        for content in contents:
             pdf.add_page()
             pdf.set_font('Helvetica', size=12)
             pdf.cell(text=content)
@@ -48,6 +51,116 @@ class BoundHandoff(unittest.TestCase):
     def write_package(self):
         canonical = json.dumps(self.payload, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode()
         self.controls.write_text(json.dumps({**self.payload, 'payload_sha256': sha256(canonical).hexdigest()}))
+
+    def provider_stub(self):
+        client = mock.Mock()
+        client.messages.create.return_value = SimpleNamespace(stop_reason='end_turn', content=[
+            SimpleNamespace(type='text', text='{"found":"no","page_no":0,"paragraph":""}')])
+        return client
+
+    def assert_stops_before_provider(self):
+        with mock.patch.object(agent.llm_providers, 'build_client') as factory:
+            self.assertEqual(agent.main(self.args), 2)
+        factory.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_handoff_file_accepts_exact_byte_limit_and_refuses_extra_byte(self):
+        self.write_package()
+        package = self.controls.read_bytes().ljust(MAX_HANDOFF_BYTES)
+        self.controls.write_bytes(package + b' ')
+        self.assert_stops_before_provider()
+        self.controls.write_bytes(package)
+        client = self.provider_stub()
+        with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+            self.assertEqual(agent.main(self.args), 0)
+        client.messages.create.assert_called_once()
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'requires a POSIX special file')
+    def test_nonregular_handoff_is_refused_without_blocking(self):
+        os.mkfifo(self.controls)
+        self.assert_stops_before_provider()
+
+    def test_pdf_over_byte_limit_is_not_parsed(self):
+        self.write_package()
+        with self.policy.open('r+b') as stream:
+            stream.truncate(MAX_POLICY_BYTES + 1)
+        with mock.patch.object(agent.pdfplumber, 'open') as parser:
+            self.assert_stops_before_provider()
+        parser.assert_not_called()
+
+    def test_control_count_limit_is_applied_before_reading_pdf(self):
+        controls = [self.row | {'id': f'C-{index}'} for index in range(MAX_CONTROLS + 1)]
+        self.payload.update(controls=controls, controls_count=len(controls))
+        self.write_package()
+        with mock.patch.object(agent.pdfplumber, 'open') as parser:
+            self.assert_stops_before_provider()
+        parser.assert_not_called()
+        self.payload.update(controls=controls[:-1], controls_count=MAX_CONTROLS)
+        self.write_package()
+        client = self.provider_stub()
+        with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+            self.assertEqual(agent.main(self.args), 0)
+        self.assertEqual(client.messages.create.call_count, MAX_CONTROLS)
+        self.assertTrue(all(call.kwargs['max_tokens'] == 512 for call in client.messages.create.call_args_list))
+
+    def test_page_limit_accepts_exact_count_and_refuses_additional_physical_page(self):
+        pages = ('Heading', QUOTE) + ('Other text',) * (agent.MAX_POLICY_PAGES - 2)
+        for extra in (True, False):
+            with self.subTest(extra=extra):
+                self.write_pages(pages + ('Last physical page',) if extra else pages)
+                parsed = agent.build_paged_policy_text(str(self.policy))
+                self.payload['policy'].update(sha256=sha256(self.policy.read_bytes()).hexdigest(),
+                                              physical_pages=len(parsed.pages), page_text_sha256=digest(parsed.pages))
+                self.write_package()
+                if extra:
+                    self.assert_stops_before_provider()
+                else:
+                    client = self.provider_stub()
+                    with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+                        self.assertEqual(agent.main(self.args), 0)
+                    client.messages.create.assert_called_once()
+
+    def test_extracted_text_is_limited_in_utf8_before_provider(self):
+        self.write_package()
+        page = mock.Mock()
+        page.extract_text.return_value = 'é' * (agent.MAX_PROMPT_BYTES // 2 + 1)
+        pdf = mock.MagicMock()
+        pdf.__enter__.return_value.pages = [page]
+        with mock.patch.object(agent.pdfplumber, 'open', return_value=pdf):
+            self.assert_stops_before_provider()
+
+    def test_late_oversized_prompt_stops_whole_batch_before_first_call(self):
+        controls = [self.row, self.row | {'id': 'C-2', 'what': 'é' * (agent.MAX_PROMPT_BYTES // 2)}]
+        self.payload.update(controls=controls, controls_count=len(controls))
+        self.write_package()
+        self.assert_stops_before_provider()
+
+    def test_aggregate_budget_checks_exact_prepared_prompts_before_any_call(self):
+        controls = [self.row, self.row | {'id': 'C-2', 'open_questions': ['Échéance?']}]
+        self.payload.update(controls=controls, controls_count=len(controls))
+        self.write_package()
+        pages = agent.build_paged_policy_text(str(self.policy))
+        prompt_sizes = [
+            len(agent.SYSTEM_PROMPT.encode()) + len(agent._prepare_prompt(pages, control)[1].encode())
+            for control in controls
+        ]
+        with mock.patch.object(agent, 'MAX_BATCH_PROMPT_BYTES', sum(prompt_sizes) - 1):
+            self.assert_stops_before_provider()
+        client = self.provider_stub()
+        with mock.patch.object(agent, 'MAX_BATCH_PROMPT_BYTES', sum(prompt_sizes)), \
+                mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+            self.assertEqual(agent.main(self.args), 0)
+        self.assertEqual(client.messages.create.call_count, 2)
+
+    def test_oversized_decoded_verdict_stops_next_call_and_keeps_output_absent(self):
+        self.payload.update(controls=[self.row, self.row | {'id': 'C-2'}], controls_count=2)
+        self.write_package()
+        client = self.provider_stub()
+        client.messages.create.return_value.content[0].text = 'é' * (agent.MAX_VERDICT_BYTES // 2 + 1)
+        with mock.patch.object(agent.anthropic, 'Anthropic', return_value=client):
+            self.assertEqual(agent.main(self.args), 2)
+        client.messages.create.assert_called_once()
+        self.assertFalse(self.output.exists())
 
     def test_bound_output_carries_exact_source_and_controls_digest(self):
         self.write_package()
