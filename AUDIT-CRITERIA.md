@@ -13,12 +13,13 @@ assessed**. There is no claimed legal or normative crosswalk.
 | CO-3 | [code] | Model errors stay explicit error records with original IDs and exit 2. Provider failure prevents subsequent requests; no provider exception text leaks. | `test_provider_failure_marks_remaining_controls_without_more_requests`, `test_malformed_response_stays_error_with_matching_input_ids` |
 | JFC-004 | [code] | The real PDF parser and all three existing smoke-test intentions work on synthetic data in a fresh installation, independent of cached virtualenvs. | `create_sample_pdf.py`, `run_agent_mocked.py`, `validate_output.py`, `test_error_handling.py`; CI Python 3.11/3.12 |
 | JFC-005 | [code] | PDF without extractable text is not treated as evidence. | `test_textless_pdf_is_not_assessed` |
+| CO-4 | [code] | The selected backend supplies one complete text verdict to the same parser. Wrong physical pages and incomplete OpenAI-compatible replies fail. Provider errors preserve original IDs and prevent further requests without retries or fallback. | `tests/test_providers.py` uses the Anthropic and OpenAI SDKs with synthetic capture transports, including Ollama routing. |
 | JFC-006 | [llm] | A quoted passage genuinely supports the normative control despite adversarial source instructions. | Not assessed: separate approved evaluation set, model version/budget and human labels needed |
 
 All automated tests use fake model responses. PDF extraction uses generated
 synthetic PDFs, including the three-page test with a printed page marker. The
-suite has eighteen unittest methods, some with multiple cases, plus the CLI,
-PDF, output and error smoke scripts. Live model evaluation remains separate.
+suite includes contract and provider transport matrices plus the CLI, PDF,
+output and error smoke scripts. Live model evaluation remains separate.
 
 `found: yes` is a draft judgement. Exact matching against the extracted text of
 the cited physical page establishes quotation placement. Review covers normative
@@ -28,9 +29,8 @@ error means no accepted assessment. Human review must cover positive results too
 
 No reviewer authentication, immutable run evidence, source hashes, per-run cost
 budget, input-size limits, production retention or provider-region enforcement is
-implemented. Original provider-extension PR #3 remains a separate proposal; this
-batch adds no provider selection or fallback. Rights and named ownership remain
-unresolved. A previous output file kept after input failure is historical, never
+implemented. Provider-extension PR #3 enables explicit selection and retains
+Anthropic as the default. Rights and named ownership remain unresolved. A previous output file kept after input failure is historical, never
 fresh successful evidence; consumers must check the exit status.
 
 

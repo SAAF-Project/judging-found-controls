@@ -10,6 +10,26 @@ export ANTHROPIC_API_KEY=sk-ant-your-key-here
 python agent.py --controls samples/sample_controls.json --policy your_policy.pdf
 ```
 
+Choose OpenAI or Ollama explicitly:
+
+```bash
+# OpenAI, using OPENAI_API_KEY
+python agent.py --controls samples/sample_controls.json --policy your_policy.pdf \
+  --provider openai --model gpt-4o-mini
+
+# Ollama, with this model already available on the configured server
+python agent.py --controls samples/sample_controls.json --policy your_policy.pdf \
+  --provider ollama --model llama3.1
+```
+
+Set `--provider` or `AGENT_PROVIDER` to `anthropic`, `openai` or `ollama`.
+Anthropic is the default. Model, API key and base URL can be set with
+`--model`, `--api-key` and `--base-url` or the corresponding settings in
+[`llm_providers.py`](llm_providers.py). Flags take precedence. Use environment
+variables for credentials. Ollama requires a model and defaults to
+`http://localhost:11434/v1`. Unset `OPENAI_CUSTOM_HEADERS` before selecting
+Ollama so OpenAI headers cannot be sent to the Ollama server.
+
 ## What it does
 
 For each caller-supplied control, the agent re-reads the source policy text and returns a verdict (`found: yes/no`), the page number, and the verbatim paragraph that supports (or fails to support) the control. Auditors must review the source evidence for both positive and negative draft results.
@@ -17,7 +37,7 @@ For each caller-supplied control, the agent re-reads the source policy text and 
 Steps:
 1. Loads caller JSON using this agent's control contract (array of objects with unique `id` values) and the source policy PDF
 2. Reads each physical PDF page with `pdfplumber`, retaining empty pages in the sequence
-3. For each control, sends Claude the numbered page records and the control as JSON
+3. For each control, sends the configured provider the numbered page records and the control as JSON
 4. Validates the JSON verdict and checks that its quotation occurs verbatim on the cited physical page
 5. Writes all verdicts to `judge_verdicts.json`
 
@@ -45,13 +65,13 @@ separately for citation validation.
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).
-- An Anthropic API key in the environment variable `ANTHROPIC_API_KEY`. Never hard-code it.
+- An API key in `ANTHROPIC_API_KEY` for Anthropic or `OPENAI_API_KEY` for OpenAI. Ollama uses its own endpoint and key settings.
 
 ## Model & data residency
 
-- Model: Anthropic Claude through the Anthropic API, `claude-sonnet-4-6`, set as `MODEL` in `agent.py`. Open PR #3 proposes making the provider configurable; update this section if it is merged.
-- Data sent to the model: the full extracted text of the policy PDF and the control JSON, once per control.
-- TODO(owner): state where this data is processed and retained (Anthropic API region and data-retention terms), and whether an EU-hosted or local model option is supported.
+- Models: `claude-sonnet-4-6` by default for Anthropic and `gpt-4o-mini` for OpenAI. Select an explicit model for Ollama. OpenAI-compatible endpoints must support Chat Completions with `max_tokens` and a completion status.
+- Each request sends the full extracted text of the policy PDF and one control as JSON to the selected endpoint.
+- TODO(owner): approve provider processing, retention, region and spend before live use. The Ollama endpoint can be local or remote depending on its configured base URL.
 
 ## Guardrails
 
@@ -96,29 +116,32 @@ its own environment. No automatic PR-comment write is performed.
 python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints-ci.txt
 python -m pip check
 python -m unittest discover -s tests -p test_contract.py -v
+python -m unittest discover -s tests -p test_providers.py -v
 python tests/create_sample_pdf.py
 python tests/run_agent_mocked.py
 python tests/validate_output.py
 python tests/test_error_handling.py
 ```
 
-This runs the contract tests and native-page regression, then the existing actual-PDF
-and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
+This runs the contract and provider SDK transport tests, then the existing
+actual-PDF and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
 data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
 2 for an incomplete assessment. Invalid input leaves old output untouched; check
 the exit code and do not mistake old files for new evidence. Provider failure
 marks remaining controls unassessed without further requests. SDK retries are
 disabled and timeout is 60 seconds. There is no automatic provider fallback.
 
-Live use sends the full extracted policy and each control to Anthropic; approve
-processing scope and spend separately. Prompt instructions are not anonymization
-or a sandbox. The model's completion must be explicit, and its output cannot
-replace a caller control ID. Errors do not echo raw provider/model text.
+The model's completion must be explicit. The response cannot replace a caller
+control ID. Errors do not echo raw provider or model text. Anthropic needs an
+`end_turn` with text blocks that together form one verdict. OpenAI and Ollama
+need exactly one completed assistant choice with `finish_reason: stop`, text
+content and no refusal, tool call, function call or audio output.
 
 Output is a mutable local JSON file, not an audit log or signed human approval.
 Source/version binding, authentication, retention/deletion, budget/input bounds
-and live quality/injection testing remain open. Provider-extension PR #3 stays a
-separate proposal; no personal fork or provider configuration was changed here.
+and live quality/injection testing remain open. The SDK tests use synthetic
+responses over in-process transports. Endpoint operation and model quality have
+not been assessed.
 
 
 ## Handoff and complete-response follow-up
@@ -144,9 +167,9 @@ Thank you for your contribution. In preparation for the SAAF symposium on
 unproven agent dependencies. It was prepared without prior individual
 coordination and preserves the original standards contribution in this PR and
 Rohan Sobha's original implementation. The provider-extension contribution in
-[PR #3](https://github.com/SAAF-Project/judging-found-controls/pull/3) remains a
-separate proposal: its adapter must preserve completion status and all response
-blocks before integration with these checks. Validation is the synthetic suite
+[PR #3](https://github.com/SAAF-Project/judging-found-controls/pull/3) adds the
+explicit provider factory and adapter interfaces. The compatibility merge
+preserves complete-response validation and the physical-page contract. Validation is the synthetic suite
 above. Revert this follow-up commit, or the integration merge with its first
 parent after review, to restore the prior behavior without deleting history;
 that restoration also reintroduces the silent-discard defect. A complete backup

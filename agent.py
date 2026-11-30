@@ -7,8 +7,8 @@ policy PDF. Writes judge_verdicts.json to the working directory.
 Usage:
     python agent.py --controls controls.json --policy policy.pdf
 
-Environment variables required:
-    ANTHROPIC_API_KEY
+Provider selection: --provider / AGENT_PROVIDER (default: anthropic).
+See llm_providers.py for model, API key and endpoint settings.
 """
 
 import argparse
@@ -22,7 +22,9 @@ import anthropic
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException
 
-MODEL = "claude-sonnet-4-6"
+import llm_providers
+
+MODEL = llm_providers.DEFAULT_ANTHROPIC_MODEL
 MAX_TOKENS = 512
 
 SYSTEM_PROMPT = """You are a rigorous audit evidence examiner. Your sole task is to determine whether a
@@ -154,7 +156,7 @@ def build_paged_policy_text(pdf_path: str) -> PagedPolicyText:
 
 
 def judge_control(
-    client: anthropic.Anthropic,
+    client: anthropic.Anthropic | llm_providers.LLMClient,
     policy_text: PagedPolicyText | Sequence[str],
     control: dict,
 ) -> dict:
@@ -168,23 +170,10 @@ def judge_control(
         "policy_pages": [{"page_no": i, "text": page} for i, page in enumerate(pages, 1)],
         "control": control,
     }, ensure_ascii=False)
-    message = client.messages.create(
-        model=MODEL,
-        max_tokens=MAX_TOKENS,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_prompt}],
-    )
-    if getattr(message, 'stop_reason', None) != 'end_turn':
-        raise ValueError('Model response incomplete or completion unknown')
-    content = getattr(message, 'content', None)
-    if not isinstance(content, list) or not content:
-        raise ValueError('Model returned no text verdict')
-    if any(getattr(block, 'type', None) != 'text' or
-           not isinstance(getattr(block, 'text', None), str) for block in content):
-        raise ValueError('Model verdict must contain only text blocks')
-    # Validate the complete reply, never accept a first block while discarding
-    # another verdict, explanation or tool request that follows it.
-    raw = "\n".join(block.text for block in content).strip()
+    # Retain the historical direct Anthropic SDK argument for Python callers.
+    if not isinstance(client, llm_providers.LLMClient):
+        client = llm_providers.AnthropicClient(client, MODEL)
+    raw = client.complete(SYSTEM_PROMPT, user_prompt, MAX_TOKENS)
     try:
         verdict = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_bad_constant, parse_float=_finite_float)
     except ValueError:
@@ -215,23 +204,34 @@ def main(argv=None) -> int:
     parser.add_argument("--controls", required=True, help="Path to controls JSON file")
     parser.add_argument("--policy", required=True, help="Path to source policy PDF")
     parser.add_argument("--output", default="judge_verdicts.json", help="Output file path")
+    parser.add_argument("--provider", choices=llm_providers.SUPPORTED_PROVIDERS,
+                        help="LLM provider (default: AGENT_PROVIDER or anthropic)")
+    parser.add_argument("--model", help="Model name/ID (default: AGENT_MODEL or provider default)")
+    parser.add_argument("--api-key", help="API key override (prefer the provider's environment variable)")
+    parser.add_argument("--base-url", help="Override the selected provider's API base URL")
     args = parser.parse_args(argv)
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        print('Error: ANTHROPIC_API_KEY is not set.', file=sys.stderr)
-        return 2
-
+    provider = args.provider or os.environ.get("AGENT_PROVIDER") or "anthropic"
     try:
         controls = load_controls(args.controls)
         policy_text = build_paged_policy_text(args.policy)
     except (ValueError, OSError, PDFException):
         print('Input could not be assessed; no output written.', file=sys.stderr)
         return 2
-    client = anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=60.0)
+    try:
+        client = llm_providers.build_client(
+            provider=provider, model=args.model, api_key=args.api_key, base_url=args.base_url,
+        )
+    except llm_providers.ProviderConfigError as exc:
+        print(f'Error: {exc}', file=sys.stderr)
+        return 2
+    except llm_providers.CLIENT_CONFIG_ERRORS:
+        print('Provider could not be configured; no output written.', file=sys.stderr)
+        return 2
 
     results = []
     provider_failed = False
+    verdict_errors = (ValueError, KeyError, *llm_providers.PROVIDER_ERRORS)
     for control in controls:
         control_id = control.get("id", "UNKNOWN")
         print('  Judging control ...', end=' ', flush=True)
@@ -241,8 +241,8 @@ def main(argv=None) -> int:
             verdict = judge_control(client, policy_text, control)
             result = {"control_id": control_id, **verdict}
             print(f"found={verdict['found']}")
-        except (ValueError, KeyError, anthropic.AnthropicError) as exc:
-            if isinstance(exc, anthropic.AnthropicError):
+        except verdict_errors as exc:
+            if isinstance(exc, llm_providers.PROVIDER_ERRORS):
                 provider_failed = True
             # Keep provider errors/raw policy text out of output and CI logs.
             reason = 'Provider failure; outcome not assessed' if provider_failed else 'Invalid model verdict; outcome not assessed'
