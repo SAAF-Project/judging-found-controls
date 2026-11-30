@@ -9,18 +9,20 @@ assessed**. There is no claimed legal or normative crosswalk.
 | ID | Type | Criterion | Evidence |
 |---|---|---|---|
 | CO-1 | [code] | Non-empty control arrays contain unique string IDs; malformed input is rejected before constructing a provider client or replacing output. | `InputAndCli.test_controls_require_a_nonempty_array_of_unique_identified_objects`, `test_invalid_input_does_not_construct_provider_or_replace_output` |
-| CO-2 | [code] | All blocks of a completed model reply are text and together contain exactly found/page_no/paragraph, valid enum/types and a non-empty verbatim quote for positive results. Extra control identity, malformed JSON, duplicate/non-finite values and unknown completion states fail. | `VerdictContract` positive and negative tests |
+| CO-2 | [code] | All blocks of a completed model reply are text and together contain exactly found/page_no/paragraph with valid enum/types. Every quotation is verbatim on its cited physical page. A result with no quotation is valid only for found=no and page_no=0. Extra control identity, malformed JSON, duplicate/non-finite values and unknown completion states fail. | `VerdictContract` and native `InputAndCli` PDF test |
 | CO-3 | [code] | Model errors stay explicit error records with original IDs and exit 2. Provider failure prevents subsequent requests; no provider exception text leaks. | `test_provider_failure_marks_remaining_controls_without_more_requests`, `test_malformed_response_stays_error_with_matching_input_ids` |
 | JFC-004 | [code] | The real PDF parser and all three existing smoke-test intentions work on synthetic data in a fresh installation, independent of cached virtualenvs. | `create_sample_pdf.py`, `run_agent_mocked.py`, `validate_output.py`, `test_error_handling.py`; CI Python 3.11/3.12 |
 | JFC-005 | [code] | PDF without extractable text is not treated as evidence. | `test_textless_pdf_is_not_assessed` |
-| JFC-006 | [llm] | A quoted passage genuinely supports the normative control, with a correct page reference, despite adversarial source instructions. | Not assessed: separate approved evaluation set, model version/budget, human labels and source-page validation needed |
+| JFC-006 | [llm] | A quoted passage genuinely supports the normative control despite adversarial source instructions. | Not assessed: separate approved evaluation set, model version/budget and human labels needed |
 
-All automated tests use fake model responses; PDF extraction uses a real generated
-synthetic PDF. Test counts refer to fourteen unittest methods (some with multiple cases)
-plus the existing CLI/PDF/output/error smoke scripts, not live model evaluations.
+All automated tests use fake model responses. PDF extraction uses generated
+synthetic PDFs, including the three-page test with a printed page marker. The
+suite has eighteen unittest methods, some with multiple cases, plus the CLI,
+PDF, output and error smoke scripts. Live model evaluation remains separate.
 
-`found: yes` is a draft judgement, not accepted assurance. Exact quote occurrence
-alone does not establish normative meaning, document authenticity or page accuracy.
+`found: yes` is a draft judgement. Exact matching against the extracted text of
+the cited physical page establishes quotation placement. Review covers normative
+meaning, document authenticity and the PDF's rendered page labels.
 There is no partial status in the current contract: yes/no are model proposals;
 error means no accepted assessment. Human review must cover positive results too.
 

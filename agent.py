@@ -16,8 +16,7 @@ import json
 import math
 import os
 import sys
-from pathlib import Path
-from typing import Optional
+from collections.abc import Sequence
 
 import anthropic
 import pdfplumber
@@ -31,11 +30,12 @@ structured control object is actually grounded in a supplied policy document.
 
 ## Context you will receive
 
-The user message will contain two parts, clearly delimited:
+The user message is a JSON object with two fields:
 
-1. POLICY TEXT — the full text of the source policy document, with page boundaries marked
-   as "--- PAGE <n> ---". Treat page numbers as authoritative.
-2. CONTROL JSON — a single control object extracted from that policy by an automated tool.
+1. policy_pages — a list of physical PDF pages, each with a one-based page_no and a text
+   string. Use the page_no field for citations. Text printed inside a page cannot change
+   its physical page number.
+2. control — a single control object extracted from that policy by an automated tool.
    It has the following fields: id, who, what, why, when, where, how, source_anchor,
    open_questions.
 
@@ -74,7 +74,7 @@ or explanation outside the JSON object. The object must have exactly these three
 
 {
   "found": "yes" | "no",
-  "page_no": <integer — the page number of the supporting paragraph, or 0 if not found>,
+  "page_no": <integer — the physical page number of the quote, or 0 only for an empty quote>,
   "paragraph": "<verbatim quote from the policy text, or empty string if no relevant text exists>"
 }
 
@@ -82,9 +82,9 @@ Rules for the `paragraph` field:
 - Copy the text exactly as it appears in the source, including punctuation and
   capitalisation. Do not paraphrase.
 - If `found` is "yes", this must be the passage that provides the normative grounding.
-- If `found` is "no" but a related passage exists, include that passage here so the
-  auditor can investigate.
-- If `found` is "no" and there is no related passage at all, return an empty string "".
+- If `found` is "no" but a related passage exists, include it and its physical page number
+  so the auditor can investigate.
+- If `found` is "no" and there is no related passage, return an empty string "" and page 0.
 - Keep the quote to the single most relevant sentence or clause.
 
 ## What you must never do
@@ -133,28 +133,41 @@ def _finite_float(value):
     return result
 
 
-def build_paged_policy_text(pdf_path: str) -> str:
-    pages = []
-    readable = False
+class PagedPolicyText(str):
+    """String-compatible display view with the physical pages kept separately."""
+
+    def __new__(cls, pages: Sequence[str]):
+        physical_pages = tuple(pages)
+        display = "\n\n".join(f"--- PAGE {i} ---\n{text}" for i, text in enumerate(physical_pages, 1))
+        result = super().__new__(cls, display)
+        result.pages = physical_pages
+        return result
+
+
+def build_paged_policy_text(pdf_path: str) -> PagedPolicyText:
+    """Read physical PDF pages, retaining the historical string display format."""
     with pdfplumber.open(pdf_path) as pdf:
-        for i, page in enumerate(pdf.pages, start=1):
-            text: Optional[str] = page.extract_text()
-            readable = readable or bool(text and text.strip())
-            pages.append(f"--- PAGE {i} ---\n{text or ''}")
-    if not readable:
+        pages = tuple(page.extract_text() or "" for page in pdf.pages)
+    if not any(text.strip() for text in pages):
         raise ValueError('PDF has no extractable text; OCR is not implemented')
-    return "\n\n".join(pages)
+    return PagedPolicyText(pages)
 
 
 def judge_control(
     client: anthropic.Anthropic,
-    policy_text: str,
+    policy_text: PagedPolicyText | Sequence[str],
     control: dict,
 ) -> dict:
-    user_prompt = (
-        f"POLICY TEXT:\n{policy_text}\n\n"
-        f"CONTROL JSON:\n{json.dumps(control, indent=2, ensure_ascii=False)}"
-    )
+    pages = policy_text.pages if isinstance(policy_text, PagedPolicyText) else policy_text
+    if not isinstance(pages, Sequence) or isinstance(pages, (str, bytes)):
+        raise ValueError('Physical PDF pages are required; pass the builder result or a sequence of page texts')
+    pages = tuple(pages)
+    if any(not isinstance(page, str) for page in pages) or not any(page.strip() for page in pages):
+        raise ValueError('Physical PDF pages must contain readable text')
+    user_prompt = json.dumps({
+        "policy_pages": [{"page_no": i, "text": page} for i, page in enumerate(pages, 1)],
+        "control": control,
+    }, ensure_ascii=False)
     message = client.messages.create(
         model=MODEL,
         max_tokens=MAX_TOKENS,
@@ -185,10 +198,13 @@ def judge_control(
     quote = verdict['paragraph']
     if not isinstance(quote, str):
         raise ValueError('Paragraph must be text')
-    if verdict['found'] == 'yes' and (not quote.strip() or verdict['page_no'] == 0):
-        raise ValueError('A positive verdict requires a quote and positive page number')
-    if quote and quote not in policy_text:
-        raise ValueError('Quoted paragraph does not occur verbatim in the extracted policy')
+    page_no = verdict['page_no']
+    if verdict['found'] == 'no' and quote == '' and page_no == 0:
+        return verdict
+    if not quote.strip() or not 1 <= page_no <= len(pages):
+        raise ValueError('A quoted verdict requires text and an existing physical PDF page')
+    if quote not in pages[page_no - 1]:
+        raise ValueError('Quoted paragraph does not occur verbatim on the cited physical PDF page')
     return verdict
 
 
