@@ -37,3 +37,9 @@ jobs:
           path: judge_verdicts.json
           if-no-files-found: error
           retention-days: 7
+
+  customs:
+    if: github.event_name == 'pull_request'
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+    with:
+      customs-ref: 180829c8c6a98e4c4ebfe162d78de85dde6c8022

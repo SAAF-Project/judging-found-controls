@@ -16,9 +16,9 @@ For each caller-supplied control, the agent re-reads the source policy text and 
 
 Steps:
 1. Loads caller JSON using this agent's control contract (array of objects with unique `id` values) and the source policy PDF
-2. Pages through the PDF using `pdfplumber`, inserting `--- PAGE <n> ---` markers
-3. For each control, calls Claude with the full paged policy text and the control JSON
-4. Parses the returned JSON verdict and assembles a result object
+2. Reads each physical PDF page with `pdfplumber`, retaining empty pages in the sequence
+3. For each control, sends Claude the numbered page records and the control as JSON
+4. Validates the JSON verdict and checks that its quotation occurs verbatim on the cited physical page
 5. Writes all verdicts to `judge_verdicts.json`
 
 ## Input / output
@@ -30,9 +30,21 @@ Steps:
 
 See `samples/sample_verdicts.json` for an example output.
 
+Page numbers are one-based positions in the PDF file. A positive verdict needs a
+non-empty quotation on its cited page. A negative verdict with a close passage
+uses the same quotation check. A negative verdict without a passage uses page 0
+and an empty string. Text resembling a page marker inside the PDF remains text
+on its original physical page.
+
+Python callers can pass the result of `build_paged_policy_text()` directly to
+`judge_control()`, or pass a sequence of page texts in physical order. The
+builder result keeps its string display format. A caller who serializes that
+display or constructs marker-delimited text needs to retain the original pages
+separately for citation validation.
+
 ## Prerequisites
 
-- Python: TODO(owner): state the supported Python version. CI runs on Python 3.11 (`.github/workflows/ci.yml`).
+- Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).
 - An Anthropic API key in the environment variable `ANTHROPIC_API_KEY`. Never hard-code it.
 
 ## Model & data residency
@@ -71,8 +83,8 @@ The manifest is descriptive and explicitly `confirmed: false`; an accepted owner
 and licence are still unresolved. [AUDIT-CRITERIA.md](AUDIT-CRITERIA.md) replaces
 placeholder criteria with executable checks and separate unassessed model-quality
 requirements. A positive result is a draft: auditors must review **yes and no**
-results. The code checks quote occurrence in extracted text, not the cited page,
-normative interpretation, document authenticity or operating effectiveness.
+results. Physical-page and verbatim matching cover extracted PDF text. Reviewers
+assess normative interpretation, document authenticity and operating effectiveness.
 
 Python 3.11/3.12 CI uses fresh installs, direct runtime pins and the full resolved
 `constraints-ci.txt`. It has read-only permissions, fixed Actions and no persisted
@@ -90,7 +102,7 @@ python tests/validate_output.py
 python tests/test_error_handling.py
 ```
 
-This runs fourteen unittest methods with negative cases, then the existing actual-PDF
+This runs the contract tests and native-page regression, then the existing actual-PDF
 and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
 data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
 2 for an incomplete assessment. Invalid input leaves old output untouched; check
@@ -123,7 +135,9 @@ All returned content blocks must be text and together form exactly one complete
 verdict. Previously a valid first block could hide extra text or a tool block;
 that now becomes an error record with the original control ID and exit 2. Tests
 include valid split JSON and contradictory/extra/tool blocks, with no provider
-call. This does not establish page accuracy or the normative meaning of a quote.
+call. A real synthetic PDF with a printed marker and an empty intervening page
+exercises physical-page binding. Assessing the meaning of a quote requires
+separate review.
 
 Thank you for your contribution. In preparation for the SAAF symposium on
 8 December 2026, this follow-up completes the response contract and clarifies
