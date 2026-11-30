@@ -4,6 +4,9 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
+import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -21,6 +24,8 @@ VALID = {'found': 'yes', 'page_no': 1, 'paragraph': QUOTE}
 CONTROLS = [{'id': 'C1', 'what': 'Review access'}, {'id': 'C2', 'what': 'Review access'}]
 ANTHROPIC_SDK = anthropic.Anthropic
 OPENAI_SDK = openai.OpenAI
+ANTHROPIC_HTTP_CLIENT = anthropic.DefaultHttpxClient
+OPENAI_HTTP_CLIENT = openai.DefaultHttpxClient
 
 
 def anthropic_reply(stop_reason='end_turn', blocks=None):
@@ -64,27 +69,39 @@ class CapturedProviderRequests(unittest.TestCase):
         self.output = root / 'verdicts.json'
         self.args = ['--controls', str(controls), '--policy', str(policy), '--output', str(self.output)]
 
-    def run_cli(self, replies, env, options=(), http_status=200):
+    def run_cli(self, replies, env, options=(), http_status=200, response_headers=None):
         calls = []
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.ExitStack() as stack:
-            def transport(sdk, http, **kwargs):
-                self.assertEqual(kwargs['max_retries'], 0)
-                self.assertEqual(kwargs['timeout'], 60.0)
-
+            def transport(client_type, http, **kwargs):
                 def handle(request):
                     calls.append(request)
-                    return http.Response(http_status, json=replies[len(calls) - 1])
+                    return http.Response(
+                        http_status, json=replies[len(calls) - 1], headers=response_headers,
+                    )
 
-                client = stack.enter_context(http.Client(transport=http.MockTransport(handle)))
-                return sdk(http_client=client, **kwargs)
+                return stack.enter_context(client_type(transport=http.MockTransport(handle), **kwargs))
+
+            def construct(sdk, **kwargs):
+                self.assertEqual(kwargs['max_retries'], 0)
+                self.assertEqual(kwargs['timeout'], 60.0)
+                self.assertIn('http_client', kwargs)
+                return sdk(**kwargs)
 
             stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
             stack.enter_context(mock.patch.object(
-                anthropic, 'Anthropic', side_effect=lambda **kw: transport(ANTHROPIC_SDK, httpx2, **kw),
+                anthropic, 'DefaultHttpxClient',
+                side_effect=lambda **kw: transport(ANTHROPIC_HTTP_CLIENT, httpx2, **kw),
             ))
             stack.enter_context(mock.patch.object(
-                openai, 'OpenAI', side_effect=lambda **kw: transport(OPENAI_SDK, httpx, **kw),
+                openai, 'DefaultHttpxClient',
+                side_effect=lambda **kw: transport(OPENAI_HTTP_CLIENT, httpx, **kw),
+            ))
+            stack.enter_context(mock.patch.object(
+                anthropic, 'Anthropic', side_effect=lambda **kw: construct(ANTHROPIC_SDK, **kw),
+            ))
+            stack.enter_context(mock.patch.object(
+                openai, 'OpenAI', side_effect=lambda **kw: construct(OPENAI_SDK, **kw),
             ))
             stack.enter_context(contextlib.redirect_stdout(stdout))
             stack.enter_context(contextlib.redirect_stderr(stderr))
@@ -269,6 +286,44 @@ class CapturedProviderRequests(unittest.TestCase):
                 records = self.assert_verdicts(['error', 'error'])
                 self.assertTrue(all('Provider failure' in record['paragraph'] for record in records))
                 self.assertNotIn(marker, json.dumps(records) + log)
+
+    def test_provider_redirect_is_refused_without_resending_input(self):
+        for provider in ('anthropic', 'openai', 'ollama'):
+            with self.subTest(provider=provider):
+                redirect_target = 'https://redirected.invalid/other-provider'
+                result, calls, log = self.run_cli(
+                    [{'message': 'redirect'}],
+                    {
+                        'AGENT_PROVIDER': provider, 'AGENT_MODEL': 'fixture',
+                        'OPENAI_API_KEY': 'fake-key', 'ANTHROPIC_API_KEY': 'fake-key',
+                    },
+                    http_status=307, response_headers={'Location': redirect_target},
+                )
+                self.assertEqual(result, 2)
+                self.assertEqual(len(calls), 1)
+                self.assertNotEqual(str(calls[0].url), redirect_target)
+                self.assert_verdicts(['error', 'error'])
+                self.assertNotIn(redirect_target, log)
+
+    def test_legacy_smokes_pin_mocked_anthropic_despite_ambient_openai(self):
+        root = Path(self.temp.name)
+        sources = Path(__file__).resolve().parent
+        scripts = root / 'tests'
+        scripts.mkdir()
+        (root / 'samples').mkdir()
+        shutil.copyfile(sources.parent / 'samples' / 'sample_controls.json',
+                        root / 'samples' / 'sample_controls.json')
+        names = ('create_sample_pdf.py', 'run_agent_mocked.py', 'test_error_handling.py')
+        for name in names:
+            shutil.copyfile(sources / name, scripts / name)
+        with contextlib.chdir(root), \
+                mock.patch.dict(os.environ, {'AGENT_PROVIDER': 'openai', 'OPENAI_API_KEY': 'unused'}, clear=True), \
+                mock.patch.object(openai, 'OpenAI', side_effect=AssertionError('Unexpected peer SDK')) as peer, \
+                mock.patch.object(sys, 'argv', ['smoke-test']), mock.patch.object(sys, 'path', sys.path[:]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for name in names:
+                runpy.run_path(str(scripts / name), run_name='__main__')
+        peer.assert_not_called()
 
 
 if __name__ == '__main__':

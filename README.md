@@ -129,7 +129,8 @@ data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals 
 2 for an incomplete assessment. Invalid input leaves old output untouched; check
 the exit code and do not mistake old files for new evidence. Provider failure
 marks remaining controls unassessed without further requests. SDK retries are
-disabled and timeout is 60 seconds. There is no automatic provider fallback.
+disabled, redirects are rejected and timeout is 60 seconds. Provider selection
+remains fixed for the run.
 
 The model's completion must be explicit. The response cannot replace a caller
 control ID. Errors do not echo raw provider or model text. Anthropic needs an
@@ -169,8 +170,7 @@ coordination and preserves the original standards contribution in this PR and
 Rohan Sobha's original implementation. The provider-extension contribution in
 [PR #3](https://github.com/SAAF-Project/judging-found-controls/pull/3) adds the
 explicit provider factory and adapter interfaces. The compatibility merge
-preserves complete-response validation and the physical-page contract. Validation is the synthetic suite
-above. Revert this follow-up commit, or the integration merge with its first
-parent after review, to restore the prior behavior without deleting history;
-that restoration also reintroduces the silent-discard defect. A complete backup
-and restored-clone integrity check are recorded in the private quality-run dossier.
+preserves complete-response validation and the physical-page contract. The
+synthetic suite above exercises both checks. Reverting the provider compatibility merge with its first parent
+restores the Anthropic-only tree with its existing completion and citation
+checks. This keeps the original contribution in the repository history.

@@ -129,7 +129,11 @@ def build_client(
             raise ProviderConfigError("ANTHROPIC_API_KEY is not set.")
         resolved_base_url = base_url or os.environ.get("ANTHROPIC_BASE_URL")
 
-        kwargs = {"api_key": resolved_key, **SDK_OPTIONS}
+        kwargs = {
+            "api_key": resolved_key,
+            "http_client": anthropic.DefaultHttpxClient(follow_redirects=False),
+            **SDK_OPTIONS,
+        }
         if resolved_base_url:
             kwargs["base_url"] = resolved_base_url
         return AnthropicClient(anthropic.Anthropic(**kwargs), resolved_model)
@@ -141,7 +145,11 @@ def build_client(
             raise ProviderConfigError("OPENAI_API_KEY is not set.")
         resolved_base_url = base_url or os.environ.get("OPENAI_BASE_URL")
 
-        kwargs = {"api_key": resolved_key, **SDK_OPTIONS}
+        kwargs = {
+            "api_key": resolved_key,
+            "http_client": openai.DefaultHttpxClient(follow_redirects=False),
+            **SDK_OPTIONS,
+        }
         if resolved_base_url:
             kwargs["base_url"] = resolved_base_url
         return OpenAICompatibleClient(openai.OpenAI(**kwargs), resolved_model)
@@ -161,6 +169,7 @@ def build_client(
         client = openai.OpenAI(
             api_key=resolved_key, base_url=resolved_base_url, admin_api_key="",
             default_headers={"OpenAI-Organization": openai.omit, "OpenAI-Project": openai.omit},
+            http_client=openai.DefaultHttpxClient(follow_redirects=False),
             **SDK_OPTIONS,
         )
         return OpenAICompatibleClient(client, resolved_model)
