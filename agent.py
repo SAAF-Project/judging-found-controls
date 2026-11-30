@@ -264,6 +264,10 @@ def main(argv=None) -> int:
             result = {"control_id": control_id, **verdict}
             print(f"found={verdict['found']}")
         except (ValueError, KeyError, anthropic.AnthropicError) as exc:
+            if bound:
+                print('NOT ASSESSED')
+                print('Bound control evaluation was incomplete; no final verdict file written.', file=sys.stderr)
+                return 2
             if isinstance(exc, anthropic.AnthropicError):
                 provider_failed = True
             # Keep provider errors/raw policy text out of output and CI logs.
@@ -281,9 +285,6 @@ def main(argv=None) -> int:
     missing = sum(1 for r in results if r["found"] == "no")
     errors = sum(1 for r in results if r["found"] == "error")
     if bound:
-        if errors:
-            print('Bound control evaluation was incomplete; no final verdict file written.', file=sys.stderr)
-            return 2
         try:
             publish_verdicts(output, data, results)
         except OSError:

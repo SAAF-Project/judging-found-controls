@@ -10,7 +10,7 @@ assessed**. There is no claimed legal or normative crosswalk.
 |---|---|---|---|
 | CO-1 | [code] | Non-empty control arrays contain unique string IDs; malformed input is rejected before constructing a provider client or replacing output. | `InputAndCli.test_controls_require_a_nonempty_array_of_unique_identified_objects`, `test_invalid_input_does_not_construct_provider_or_replace_output` |
 | CO-2 | [code] | All blocks of a completed model reply are text and together contain exactly found/page_no/paragraph with valid enum/types. Every quotation is verbatim on its cited physical page. A result with no quotation is valid only for found=no and page_no=0. Extra control identity, malformed JSON, duplicate/non-finite values and unknown completion states fail. | `VerdictContract` and native `InputAndCli` PDF test |
-| CO-3 | [code] | Model errors stay explicit error records with original IDs and exit 2. Provider failure prevents subsequent requests; no provider exception text leaks. | `test_provider_failure_marks_remaining_controls_without_more_requests`, `test_malformed_response_stays_error_with_matching_input_ids` |
+| CO-3 | [code] | In ordinary unbound mode, model errors stay explicit error records with original IDs and exit 2. Provider failure prevents subsequent requests. Provider exception text is omitted. | `test_provider_failure_marks_remaining_controls_without_more_requests`, `test_malformed_response_stays_error_with_matching_input_ids` |
 | JFC-004 | [code] | The real PDF parser and all three existing smoke-test intentions work on synthetic data in a fresh installation, independent of cached virtualenvs. | `create_sample_pdf.py`, `run_agent_mocked.py`, `validate_output.py`, `test_error_handling.py`; CI Python 3.11/3.12 |
 | JFC-005 | [code] | PDF without extractable text is not treated as evidence. | `test_textless_pdf_is_not_assessed` |
 | JFC-006 | [llm] | A quoted passage genuinely supports the normative control despite adversarial source instructions. | Not assessed: separate approved evaluation set, model version/budget and human labels needed |
@@ -43,8 +43,9 @@ in the README. No model evaluation or new integration is claimed.
 
 ### Versioned Policy-to-Controls intake
 
-[code] A bound run must verify the input profile, PDF bytes, physical-page texts,
+[code] JFC-007 A bound run must verify the input profile, PDF bytes, physical-page texts,
 unique IDs, count and citations before contacting a model. The result carries
 the policy, page-text and control-payload digests. Incomplete bound runs create
-no final verdict file. Verify these conditions with `tests/test_bound_handoff.py`.
+no final verdict file and stop subsequent model requests. Verify these conditions
+with `tests/test_bound_handoff.py`.
 The manual audit judgment and authenticity of the policy remain separate.
