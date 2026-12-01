@@ -96,6 +96,35 @@ describe application data. Exact token billing, transport response size, PDF
 decompression cost and whole-run time need separate controls. These limits
 were prepared with AI assistance for the SAAF symposium on 8 December 2026.
 
+### Isolated PDF parsing on Linux
+
+Add `--isolate-pdf` to an explicit bound run when native PDF extraction should
+have its own process limits:
+
+```bash
+python agent.py --require-bound-controls --isolate-pdf --controls controls.json --policy policy.pdf --output new-verdicts.json
+```
+
+The parent checks the PDF digest and sends those same bytes through standard
+input to the local Python worker. The worker receives a clean environment and
+returns typed physical page texts with the PDF digest. The parent still checks
+the producer's page count, page-text digest and citations before provider setup.
+
+On Linux, the worker applies a 512 MiB address-space limit, a 3-second soft
+and 4-second hard CPU-time limit, a 512 KiB file-size limit on its private
+regular output file, and a zero core-file limit. It preserves any stricter
+limits inherited from the parent. The parent waits at most 10 seconds for the
+worker and reads at most 512 KiB plus one byte. Unsupported
+systems, unavailable limits, incomplete parsing, timeouts and invalid worker
+results end the run with exit 2 before provider setup or publication. The
+existing bound and ordinary routes remain available when the flag is omitted.
+
+These are process resource limits. Filesystem and network permissions remain
+those of the operating-system account. Provider endpoints, billing and the
+whole-run deadline require their own controls. This optional draft mode and
+its synthetic checks were prepared with AI assistance for the SAAF symposium
+on 8 December 2026.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).
@@ -152,16 +181,18 @@ python -m pip check
 python -m unittest discover -s tests -p test_contract.py -v
 python -m unittest discover -s tests -p test_providers.py -v
 python -m unittest discover -s tests -p test_bound_handoff.py -v
+python -m unittest discover -s tests -p test_isolated_pdf.py -v
 python tests/create_sample_pdf.py
 python tests/run_agent_mocked.py
 python tests/validate_output.py
 python tests/test_error_handling.py
 ```
 
-This runs the verdict, provider SDK transport and bound-intake tests, then the existing
-actual-PDF and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
-data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
-2 for an incomplete assessment. Invalid input leaves old output untouched; check
+This runs the verdict, provider SDK transport, bound-intake and isolated-worker
+tests, then the existing actual-PDF and mocked-model CLI smoke checks. The native
+worker and kernel boundary checks run on Linux. Generated files stay ignored;
+the pinned cross-component fixture is synthetic. Runtime `main()`/CLI returns 0
+for completed structurally valid proposals and 2 for an incomplete assessment. Invalid input leaves old output untouched; check
 the exit code and do not mistake old files for new evidence. Provider failure
 marks remaining controls unassessed without further requests. SDK retries are
 disabled, redirects are rejected and timeout is 60 seconds. Provider selection

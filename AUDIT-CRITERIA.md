@@ -55,3 +55,19 @@ a provider client. An oversized decoded verdict stops the run without a final
 file or further requests. Boundary checks use native synthetic PDFs and mocked
 provider responses in `tests/test_bound_handoff.py`. This criterion covers the
 application limits in the README. Billing and whole-run deadlines remain open.
+
+[code] JFC-009 Explicit Linux isolated parsing receives only the bytes the
+bound parent verified and runs the same native PDF extraction under documented
+process limits while preserving stricter inherited limits. The parent
+validates the version, PDF digest and ordered page response and keeps the
+producer's page-text and citation checks. Worker
+failures, unavailable isolation and invalid responses terminate before provider
+setup and publication. `tests/test_isolated_pdf.py` checks the pinned fictional
+producer-to-judge handoff with offline verdicts and exercises Linux memory and
+file-size boundaries and stricter inherited limits. The Ubuntu test matrix
+covers Python 3.11 and 3.12. This evidence covers resource separation for
+parsing. Host access controls, live provider evaluation and owner acceptance
+remain open.
+
+This draft criterion was prepared with AI assistance for the SAAF symposium
+on 8 December 2026.

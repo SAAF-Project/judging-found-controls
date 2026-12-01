@@ -18,24 +18,24 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import BinaryIO
 
 import anthropic
-import pdfplumber
 from pdfminer.pdfexceptions import PDFException
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 from handoff_input import (
     MAX_HANDOFF_BYTES, ReviewLimitError, is_bound_handoff, publish_verdicts,
-    read_review_input, validate_handoff,
+    read_review_input, unique_json_object as _unique_object, validate_handoff,
 )
 
 import llm_providers
+from isolated_pdf import parse_isolated_pdf, require_linux
+from policy_pdf import (
+    MAX_POLICY_PAGES, MAX_PROMPT_BYTES, PagedPolicyText, build_paged_policy_text, pdfplumber,
+)
 
 MODEL = llm_providers.DEFAULT_ANTHROPIC_MODEL
 MAX_TOKENS = 512
-MAX_POLICY_PAGES = 32
-MAX_PROMPT_BYTES = 64 * 1024
 MAX_BATCH_PROMPT_BYTES = 512 * 1024
 MAX_VERDICT_BYTES = 16 * 1024
 
@@ -139,15 +139,6 @@ def _controls_from_data(data) -> list:
     return data
 
 
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('Duplicate JSON property')
-        result[key] = value
-    return result
-
-
 def _bad_constant(value):
     raise ValueError('Non-finite JSON value')
 
@@ -157,38 +148,6 @@ def _finite_float(value):
     if not math.isfinite(result):
         raise ValueError('Non-finite JSON value')
     return result
-
-
-class PagedPolicyText(str):
-    """String-compatible display view with the physical pages kept separately."""
-
-    def __new__(cls, pages: Sequence[str]):
-        physical_pages = tuple(pages)
-        display = "\n\n".join(f"--- PAGE {i} ---\n{text}" for i, text in enumerate(physical_pages, 1))
-        result = super().__new__(cls, display)
-        result.pages = physical_pages
-        return result
-
-
-def build_paged_policy_text(pdf_path: str | BinaryIO, *, bounded: bool = False) -> PagedPolicyText:
-    """Read physical PDF pages, retaining the historical string display format."""
-    selected = range(1, MAX_POLICY_PAGES + 2) if bounded else None
-    with pdfplumber.open(pdf_path, pages=selected) as pdf:
-        if bounded and len(pdf.pages) > MAX_POLICY_PAGES:
-            raise ReviewLimitError(f'Policy PDF exceeds {MAX_POLICY_PAGES} physical pages')
-        pages = []
-        text_bytes = 0
-        for page in pdf.pages:
-            text = page.extract_text() or ''
-            if bounded:
-                text_bytes += len(text.encode('utf-8'))
-                if text_bytes > MAX_PROMPT_BYTES:
-                    raise ReviewLimitError(f'Policy text exceeds {MAX_PROMPT_BYTES} UTF-8 bytes')
-                page.close()
-            pages.append(text)
-    if not any(text.strip() for text in pages):
-        raise ValueError('PDF has no extractable text; OCR is not implemented')
-    return PagedPolicyText(pages)
 
 
 def _prepare_prompt(policy_text: PagedPolicyText | Sequence[str], control: dict):
@@ -259,6 +218,10 @@ def _judge_prepared_control(client, pages, user_prompt, *, bounded: bool = False
     return verdict
 
 
+def _parse_bound_pdf(source):
+    return build_paged_policy_text(source, bounded=True)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Validate extracted controls against the source policy PDF."
@@ -273,11 +236,18 @@ def main(argv=None) -> int:
     parser.add_argument("--base-url", help="Override the selected provider's API base URL")
     parser.add_argument('--require-bound-controls', action='store_true',
                         help='Require the versioned Policy-to-Controls handoff and matching source PDF')
+    parser.add_argument('--isolate-pdf', action='store_true',
+                        help='Use a resource-limited Linux PDF worker for bound controls')
     args = parser.parse_args(argv)
+    if args.isolate_pdf and not args.require_bound_controls:
+        print('--isolate-pdf requires --require-bound-controls.', file=sys.stderr)
+        return 2
 
     provider = args.provider or os.environ.get("AGENT_PROVIDER") or "anthropic"
     try:
         bound = args.require_bound_controls
+        if args.isolate_pdf:
+            require_linux()
         data = _load_control_data(args.controls, bounded=bound)
         if not bound and is_bound_handoff(data):
             print('Versioned control handoffs require --require-bound-controls.', file=sys.stderr)
@@ -286,9 +256,8 @@ def main(argv=None) -> int:
         if bound:
             if not output.parent.is_dir() or output.exists() or output.is_symlink():
                 raise ValueError('Bound verdicts require a new output path')
-            controls, policy_text = validate_handoff(
-                data, Path(args.policy), lambda source: build_paged_policy_text(source, bounded=True)
-            )
+            page_parser = parse_isolated_pdf if args.isolate_pdf else _parse_bound_pdf
+            controls, policy_text = validate_handoff(data, Path(args.policy), page_parser)
             bound_prompts = _prepare_bound_prompts(policy_text, controls)
         else:
             controls = _controls_from_data(data)

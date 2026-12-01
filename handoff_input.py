@@ -32,6 +32,15 @@ def read_review_input(path: Path, max_bytes: int, description: str) -> bytes:
     return raw
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate JSON property')
+        result[key] = value
+    return result
+
+
 def digest(data):
     canonical = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
     return sha256(canonical).hexdigest()

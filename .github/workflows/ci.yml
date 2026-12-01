@@ -26,6 +26,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_contract.py -v
       - run: python -m unittest discover -s tests -p test_providers.py -v
       - run: python -m unittest discover -s tests -p test_bound_handoff.py -v
+      - run: python -m unittest discover -s tests -p test_isolated_pdf.py -v
       - name: Actual PDF parser with generated synthetic policy and mocked model
         run: |
           python tests/create_sample_pdf.py
