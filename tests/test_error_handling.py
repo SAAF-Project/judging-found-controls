@@ -33,6 +33,7 @@ with patch("anthropic.Anthropic", return_value=mock_client):
 
     sys.argv = [
         "agent.py",
+        "--provider", "anthropic",
         "--controls", "samples/sample_controls.json",
         "--policy", str(Path(__file__).parent / "sample_policy.pdf"),
         "--output", str(output_path),

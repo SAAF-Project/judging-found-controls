@@ -10,7 +10,7 @@ tags: [evidence, control-validation, human-review]
 depends_on: []
 mandate:
   purpose: Help an auditor review extracted controls without treating model-proposed findings as proof or allowing the response to replace input control identities.
-  allowed_tools: [read_controls_json, extract_digital_pdf_text, call_configured_anthropic_model, validate_response, write_local_verdicts]
+  allowed_tools: [read_controls_json, extract_digital_pdf_text, call_configured_model, validate_response, write_local_verdicts]
   forbidden_actions:
     - action: change_own_config
       rationale: Prompts, provider configuration, dependencies and criteria need separate review.

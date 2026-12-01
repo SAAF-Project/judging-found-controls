@@ -125,7 +125,7 @@ class InputAndCli(unittest.TestCase):
     def test_invalid_input_does_not_construct_provider_or_replace_output(self):
         self.controls.write_text('[]')
         self.output.write_text('previous output')
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}, clear=True), \
                 mock.patch.object(agent.anthropic, 'Anthropic') as constructor, \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(agent.main(self.args), 2)
@@ -137,7 +137,7 @@ class InputAndCli(unittest.TestCase):
         from pdfminer.pdfdocument import PDFPasswordIncorrect
         for error in (PDFSyntaxError, PDFPasswordIncorrect):
             with self.subTest(error=error.__name__), \
-                    mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
+                    mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}, clear=True), \
                     mock.patch.object(agent, 'build_paged_policy_text', side_effect=error('synthetic sensitive marker')), \
                     mock.patch.object(agent.anthropic, 'Anthropic') as constructor, \
                     contextlib.redirect_stderr(io.StringIO()) as stderr:
@@ -150,7 +150,7 @@ class InputAndCli(unittest.TestCase):
         client = client_for(VALID)
         client.messages.create.side_effect = agent.anthropic.AnthropicError('synthetic sensitive exception')
         capture = io.StringIO()
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}, clear=True), \
                 mock.patch.object(agent, 'build_paged_policy_text', return_value=POLICY), \
                 mock.patch.object(agent.anthropic, 'Anthropic', return_value=client) as constructor, \
                 contextlib.redirect_stdout(capture):
@@ -164,7 +164,7 @@ class InputAndCli(unittest.TestCase):
 
     def test_malformed_response_stays_error_with_matching_input_ids(self):
         client = client_for(VALID | {'control_id': 'forged'})
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}, clear=True), \
                 mock.patch.object(agent, 'build_paged_policy_text', return_value=POLICY), \
                 mock.patch.object(agent.anthropic, 'Anthropic', return_value=client), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -176,7 +176,7 @@ class InputAndCli(unittest.TestCase):
     def test_multi_block_reply_is_error_for_every_original_control(self):
         client = client_for(VALID)
         client.messages.create.return_value.content.append(SimpleNamespace(type="tool_use", name="unused"))
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}), \
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'synthetic-only'}, clear=True), \
                 mock.patch.object(agent, 'build_paged_policy_text', return_value=POLICY), \
                 mock.patch.object(agent.anthropic, 'Anthropic', return_value=client), \
                 contextlib.redirect_stdout(io.StringIO()):
