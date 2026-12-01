@@ -40,13 +40,20 @@ class ProviderConfigError(ValueError):
     """Raised when a provider cannot be configured from CLI args/env vars."""
 
 
+def _checked_text(text: str, max_text_bytes: int | None) -> str:
+    if max_text_bytes is not None and len(text.encode('utf-8')) > max_text_bytes:
+        raise ValueError('Decoded verdict exceeds the byte limit')
+    return text.strip()
+
+
 class LLMClient:
     """Uniform interface over a chat-completion-style LLM backend."""
 
     def __init__(self, model: str) -> None:
         self.model = model
 
-    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int) -> str:
+    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int,
+                 *, max_text_bytes: int | None = None) -> str:
         raise NotImplementedError
 
 
@@ -55,7 +62,8 @@ class AnthropicClient(LLMClient):
         super().__init__(model)
         self._client = client
 
-    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int) -> str:
+    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int,
+                 *, max_text_bytes: int | None = None) -> str:
         message = self._client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
@@ -71,7 +79,7 @@ class AnthropicClient(LLMClient):
                not isinstance(getattr(block, 'text', None), str) for block in content):
             raise ValueError('Model verdict must contain only text blocks')
         # Every returned block must contribute to a single verdict.
-        return "\n".join(block.text for block in content).strip()
+        return _checked_text("\n".join(block.text for block in content), max_text_bytes)
 
 
 class OpenAICompatibleClient(LLMClient):
@@ -81,7 +89,8 @@ class OpenAICompatibleClient(LLMClient):
         super().__init__(model)
         self._client = client
 
-    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int) -> str:
+    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int,
+                 *, max_text_bytes: int | None = None) -> str:
         response = self._client.chat.completions.create(
             model=self.model,
             max_tokens=max_tokens,
@@ -103,9 +112,12 @@ class OpenAICompatibleClient(LLMClient):
                 or getattr(message, 'function_call', None) or getattr(message, 'audio', None)):
             raise ValueError('Model verdict must contain text without refusals or other output')
         content = getattr(message, 'content', None)
-        if not isinstance(content, str) or not content.strip():
+        if not isinstance(content, str):
             raise ValueError('Model returned no text verdict')
-        return content.strip()
+        verdict = _checked_text(content, max_text_bytes)
+        if not verdict:
+            raise ValueError('Model returned no text verdict')
+        return verdict
 
 
 def build_client(

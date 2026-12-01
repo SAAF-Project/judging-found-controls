@@ -19,9 +19,9 @@ mandate:
     - action: replace_input_control_identity
       rationale: Results bind to the caller's unique control id; model responses cannot supply extra fields.
     - action: treat_incomplete_output_as_success
-      rationale: Incomplete/invalid replies and provider failures produce unassessed error records and exit 2.
+      rationale: Incomplete replies, invalid verdicts and provider failures exit 2. The ordinary route records unassessed controls. The bound route stops at the first failure and publishes a file only after all verdicts pass.
     - action: automatically_retry_or_switch_provider
       rationale: The SDK retries are disabled; provider changes and uncertain outcomes require separate decisions.
   trusted_inputs: [reviewed_application_configuration, caller_control_identifiers]
   human_approval_required_for: [provider spend and data-processing scope, final interpretation and finding acceptance, sharing source policies or verdicts]
-  evidence_policy: Preserve control IDs and explicit incomplete outcomes. Quote occurrence is checked in extracted text; page accuracy and normative interpretation need separate human/model evaluation. No immutable audit trail is claimed.
+  evidence_policy: Preserve control IDs and verify each verdict quotation verbatim on the cited physical PDF page. Explicit bound intake verifies the handoff before provider creation and records the PDF, ordered page-text and control-payload digests in complete results. Reviewers assess document authenticity, rendered page labels and normative interpretation.

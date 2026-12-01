@@ -62,6 +62,69 @@ builder result keeps its string display format. A caller who serializes that
 display or constructs marker-delimited text needs to retain the original pages
 separately for citation validation.
 
+### Versioned Policy-to-Controls handoff
+
+Run the local producer-to-judge route with explicit bound intake:
+
+```bash
+python agent.py --require-bound-controls --controls controls.json --policy policy.pdf --output new-verdicts.json
+```
+
+Recognizable handoff envelopes require `--require-bound-controls`. Judging
+verifies the PDF bytes, the exact ordered physical page texts, the control count,
+the unique control IDs and each citation before constructing the selected
+provider client. The first failed or unfinished verdict ends the run without
+publishing a bound file. Complete results include the PDF, page-text and
+control-payload hashes and the verdicts in control order. Keep the input handoff
+and result together. Use a new output path.
+
+The ordinary unbound CLI retains its array format and error behaviour. The
+versioned transfer is a local draft check. Reviewers still assess normative
+coverage, accuracy and authorisation to use the material.
+
+The bound route accepts a regular JSON file up to 512 KiB, a regular PDF up to
+8 MiB and 32 physical pages, and up to 20 controls. It prepares every request
+before constructing a provider client. Extracted text and each combined system
+and user prompt are capped at 64 KiB of UTF-8. The total prompt budget is
+512 KiB per run, including the policy text repeated for each control. An input
+above a limit ends the run with exit 2 before any provider call.
+
+There is at most one request per control. Each request asks for at most 512
+output tokens. A decoded verdict above 16 KiB is rejected before JSON parsing;
+the SDK has already received the response at that point. The byte limits
+describe application data. Exact token billing, transport response size, PDF
+decompression cost and whole-run time need separate controls. These limits
+were prepared with AI assistance for the SAAF symposium on 8 December 2026.
+
+### Isolated PDF parsing on Linux
+
+Add `--isolate-pdf` to an explicit bound run when native PDF extraction should
+have its own process limits:
+
+```bash
+python agent.py --require-bound-controls --isolate-pdf --controls controls.json --policy policy.pdf --output new-verdicts.json
+```
+
+The parent checks the PDF digest and sends those same bytes through standard
+input to the local Python worker. The worker receives a clean environment and
+returns typed physical page texts with the PDF digest. The parent still checks
+the producer's page count, page-text digest and citations before provider setup.
+
+On Linux, the worker applies a 512 MiB address-space limit, a 3-second soft
+and 4-second hard CPU-time limit, a 512 KiB file-size limit on its private
+regular output file, and a zero core-file limit. It preserves any stricter
+limits inherited from the parent. The parent waits at most 10 seconds for the
+worker and reads at most 512 KiB plus one byte. Unsupported
+systems, unavailable limits, incomplete parsing, timeouts and invalid worker
+results end the run with exit 2 before provider setup or publication. The
+existing bound and ordinary routes remain available when the flag is omitted.
+
+These are process resource limits. Filesystem and network permissions remain
+those of the operating-system account. Provider endpoints, billing and the
+whole-run deadline require their own controls. This optional draft mode and
+its synthetic checks were prepared with AI assistance for the SAAF symposium
+on 8 December 2026.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the tested setup (`.github/workflows/ci.yml`).
@@ -117,16 +180,19 @@ python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints
 python -m pip check
 python -m unittest discover -s tests -p test_contract.py -v
 python -m unittest discover -s tests -p test_providers.py -v
+python -m unittest discover -s tests -p test_bound_handoff.py -v
+python -m unittest discover -s tests -p test_isolated_pdf.py -v
 python tests/create_sample_pdf.py
 python tests/run_agent_mocked.py
 python tests/validate_output.py
 python tests/test_error_handling.py
 ```
 
-This runs the contract and provider SDK transport tests, then the existing
-actual-PDF and mocked-model CLI smoke checks. Generated files stay ignored; use only synthetic
-data. Runtime `main()`/CLI returns 0 for completed structurally valid proposals and
-2 for an incomplete assessment. Invalid input leaves old output untouched; check
+This runs the verdict, provider SDK transport, bound-intake and isolated-worker
+tests, then the existing actual-PDF and mocked-model CLI smoke checks. The native
+worker and kernel boundary checks run on Linux. Generated files stay ignored;
+the pinned cross-component fixture is synthetic. Runtime `main()`/CLI returns 0
+for completed structurally valid proposals and 2 for an incomplete assessment. Invalid input leaves old output untouched; check
 the exit code and do not mistake old files for new evidence. Provider failure
 marks remaining controls unassessed without further requests. SDK retries are
 disabled, redirects are rejected and timeout is 60 seconds. Provider selection
@@ -138,22 +204,20 @@ control ID. Errors do not echo raw provider or model text. Anthropic needs an
 need exactly one completed assistant choice with `finish_reason: stop`, text
 content and no refusal, tool call, function call or audio output.
 
-Output is a mutable local JSON file, not an audit log or signed human approval.
-Source/version binding, authentication, retention/deletion, budget/input bounds
-and live quality/injection testing remain open. The SDK tests use synthetic
-responses over in-process transports. Endpoint operation and model quality have
-not been assessed.
+Output is local JSON. Authentication, retention/deletion, a monetary budget,
+and live quality/injection testing remain open. The ordinary CLI retains its
+existing input behaviour. The SDK tests use synthetic responses over
+in-process transports.
 
 
 ## Handoff and complete-response follow-up
 
-The current Policy-to-Controls-Extractor CLI emits segments, not controls. Its
-inactive export model uses `control_id` and `source_anchors`; this consumer expects
-`id` and describes a singular `source_anchor`. They are not a tested handoff.
-`depends_on` is therefore empty. A future explicit adapter needs producer/consumer
-revisions and a transfer test; this repair creates neither an adapter nor an
-automatic field rename. Manual caller-supplied controls still use the existing
-local contract. See [the producer](https://github.com/SAAF-Project/Policy-to-Controls-Extractor).
+The ordinary Policy-to-Controls route emits segments. The local GAP-006 producer
+candidate adds an optional `--judging-output` flag that exports the versioned
+control handoff. The producer maps its `control_id` values to this consumer's
+`id` values. Its exact revision and synthetic end-to-end evidence are recorded
+with the local integration. `depends_on` remains empty because callers choose
+the bound route explicitly.
 
 All returned content blocks must be text and together form exactly one complete
 verdict. Previously a valid first block could hide extra text or a tool block;
