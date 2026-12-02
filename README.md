@@ -238,3 +238,9 @@ preserves complete-response validation and the physical-page contract. The
 synthetic suite above exercises both checks. Reverting the provider compatibility merge with its first parent
 restores the Anthropic-only tree with its existing completion and citation
 checks. This keeps the original contribution in the repository history.
+
+## Interim SAAF review routing
+
+The existing SAAF repository administrator handles code-owner review requests
+through [CODEOWNERS](.github/CODEOWNERS) while the long-term maintainer
+assignment is decided. The ownership entry records the current review route.
