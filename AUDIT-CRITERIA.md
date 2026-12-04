@@ -41,6 +41,12 @@ The producer relationship remains optional and `depends_on` is empty.
 
 ### Versioned Policy-to-Controls intake
 
+The proposed `mandate.data_handoffs` entry in [agent.yaml](agent.yaml) describes
+the optional `saaf.policy-controls.judging.v1` producer contract. Run
+`--require-bound-controls` with the original policy PDF. The generic control
+input remains available. This manifest annotation was prepared with AI
+assistance for the SAAF symposium on 8 December 2026.
+
 [code] JFC-007 Recognizable envelopes require explicit bound intake. A bound run
 verifies the input profile, PDF bytes, physical-page texts, unique IDs, count
 and citations before creating the selected provider client. The result carries
