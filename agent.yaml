@@ -23,5 +23,14 @@ mandate:
     - action: automatically_retry_or_switch_provider
       rationale: The SDK retries are disabled; provider changes and uncertain outcomes require separate decisions.
   trusted_inputs: [reviewed_application_configuration, caller_control_identifiers]
+  # Optional file exchange for private pilot preparation. The CLI validates the payload.
+  data_handoffs:
+    - format: saaf.policy-controls.judging.v1
+      direction: input
+      peer: SAAF-Project/Policy-to-Controls-Extractor
+      required: false
+      cli_flag: --require-bound-controls
+      companion_input: original_policy_pdf
+      source_binding: [policy.sha256, policy.page_text_sha256, payload_sha256]
   human_approval_required_for: [provider spend and data-processing scope, final interpretation and finding acceptance, sharing source policies or verdicts]
   evidence_policy: Preserve control IDs and verify each verdict quotation verbatim on the cited physical PDF page. Explicit bound intake verifies the handoff before provider creation and records the PDF, ordered page-text and control-payload digests in complete results. Reviewers assess document authenticity, rendered page labels and normative interpretation.
