@@ -149,7 +149,7 @@ on 8 December 2026.
 
 ## License & contact
 
-- License: TODO(owner): licence to be decided by Stichting SAAF.
+- License: The [MIT licence](LICENSE) covers Mathijs Schouten’s own contributions. Other authors retain their rights.
 - Maintainer / contact: TODO(owner): name the maintainer and a contact channel.
 
 ## Related plan
@@ -162,8 +162,8 @@ on 8 December 2026.
 
 ## Current evidence and limits
 
-The manifest is descriptive and explicitly `confirmed: false`; an accepted owner
-and licence are still unresolved. [AUDIT-CRITERIA.md](AUDIT-CRITERIA.md) replaces
+The manifest is descriptive and explicitly `confirmed: false`; maintenance ownership
+and rights outside the MIT grant remain open. [AUDIT-CRITERIA.md](AUDIT-CRITERIA.md) replaces
 placeholder criteria with executable checks and separate unassessed model-quality
 requirements. A positive result is a draft: auditors must review **yes and no**
 results. Physical-page and verbatim matching cover extracted PDF text. Reviewers
