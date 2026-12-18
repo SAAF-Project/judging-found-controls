@@ -149,7 +149,7 @@ on 8 December 2026.
 
 ## License & contact
 
-- License: The [MIT licence](LICENSE) covers Mathijs Schouten’s own contributions. Other authors retain their rights.
+- License: SAAF uses the [MIT licence](LICENSE) for its original work. See [coverage and exceptions](NOTICE.md) for the contributions covered here. Other authors retain their rights.
 - Maintainer / contact: TODO(owner): name the maintainer and a contact channel.
 
 ## Related plan
